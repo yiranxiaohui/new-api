@@ -49,7 +49,7 @@ func newClientReleaseServer(t *testing.T, releaseBody string, releaseStatus *ato
 			}
 			_, _ = fmt.Fprintf(w, releaseBody, server.URL)
 		case "/SHA256SUMS.txt":
-			_, _ = fmt.Fprintf(w, "%s  pier-desktop-v0.2.4-windows-x64.setup.exe\n%s *pier-mobile-v0.2.4-android.apk\nmalformed line\n", windowsSum, apkSum)
+			_, _ = fmt.Fprintf(w, "%[1]s  pier-desktop-v0.2.4-windows-x64.setup.exe\n%[1]s  pier-v0.2.4-windows-x64.setup.exe\n%[2]s *pier-mobile-v0.2.4-android.apk\n%[2]s *pier-v0.2.4-android.apk\nmalformed line\n", windowsSum, apkSum)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -59,22 +59,35 @@ func newClientReleaseServer(t *testing.T, releaseBody string, releaseStatus *ato
 }
 
 func TestFetchClientReleaseListsInstallersInDisplayOrder(t *testing.T) {
-	var status, hits atomic.Int32
-	status.Store(http.StatusOK)
-	server := newClientReleaseServer(t, testClientReleaseBody, &status, &hits)
+	tests := []struct {
+		name          string
+		desktopPrefix string
+		mobilePrefix  string
+	}{
+		{name: "current asset names", desktopPrefix: "pier-", mobilePrefix: "pier-"},
+		{name: "asset names before v0.2.57", desktopPrefix: "pier-desktop-", mobilePrefix: "pier-mobile-"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := strings.NewReplacer("pier-desktop-", tt.desktopPrefix, "pier-mobile-", tt.mobilePrefix).Replace(testClientReleaseBody)
+			var status, hits atomic.Int32
+			status.Store(http.StatusOK)
+			server := newClientReleaseServer(t, body, &status, &hits)
 
-	release, err := fetchClientRelease(context.Background(), server.Client(), server.URL+"/release")
-	require.NoError(t, err)
+			release, err := fetchClientRelease(context.Background(), server.Client(), server.URL+"/release")
+			require.NoError(t, err)
 
-	assert.Equal(t, "v0.2.4", release.Version)
-	assert.Equal(t, "notes", release.Notes)
-	assert.Equal(t, "2026-09-28T10:00:00Z", release.PublishedAt)
-	assert.Equal(t, []ClientDownloadAsset{
-		{Name: "pier-desktop-v0.2.4-windows-x64.setup.exe", Platform: "windows", Arch: "x64", Format: "exe", Size: 10, URL: server.URL + "/windows.exe", SHA256: strings.Repeat("a", 64)},
-		{Name: "pier-desktop-v0.2.4-darwin-arm64.dmg", Platform: "macos", Arch: "arm64", Format: "dmg", Size: 20, URL: server.URL + "/darwin.dmg"},
-		{Name: "pier-desktop-v0.2.4-linux-x64.deb", Platform: "linux", Arch: "x64", Format: "deb", Size: 30, URL: server.URL + "/linux.deb"},
-		{Name: "pier-mobile-v0.2.4-android.apk", Platform: "android", Arch: "universal", Format: "apk", Size: 40, URL: server.URL + "/android.apk", SHA256: strings.Repeat("b", 64)},
-	}, release.Assets)
+			assert.Equal(t, "v0.2.4", release.Version)
+			assert.Equal(t, "notes", release.Notes)
+			assert.Equal(t, "2026-09-28T10:00:00Z", release.PublishedAt)
+			assert.Equal(t, []ClientDownloadAsset{
+				{Name: tt.desktopPrefix + "v0.2.4-windows-x64.setup.exe", Platform: "windows", Arch: "x64", Format: "exe", Size: 10, URL: server.URL + "/windows.exe", SHA256: strings.Repeat("a", 64)},
+				{Name: tt.desktopPrefix + "v0.2.4-darwin-arm64.dmg", Platform: "macos", Arch: "arm64", Format: "dmg", Size: 20, URL: server.URL + "/darwin.dmg"},
+				{Name: tt.desktopPrefix + "v0.2.4-linux-x64.deb", Platform: "linux", Arch: "x64", Format: "deb", Size: 30, URL: server.URL + "/linux.deb"},
+				{Name: tt.mobilePrefix + "v0.2.4-android.apk", Platform: "android", Arch: "universal", Format: "apk", Size: 40, URL: server.URL + "/android.apk", SHA256: strings.Repeat("b", 64)},
+			}, release.Assets)
+		})
+	}
 }
 
 func TestFetchClientReleaseRejectsUnusableReleases(t *testing.T) {

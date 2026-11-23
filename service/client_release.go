@@ -24,8 +24,9 @@ const (
 )
 
 // clientInstallerTargets lists the installers offered for download, in display
-// order. Release assets are named `pier-<desktop|mobile>-<tag>-<suffix>`; update
-// signatures, updater archives, and manifests are intentionally absent.
+// order. Release assets are named `pier-<tag>-<suffix>`; releases before v0.2.57
+// used `pier-<desktop|mobile>-<tag>-<suffix>`. Update signatures, updater
+// archives, and manifests are intentionally absent.
 var clientInstallerTargets = []struct {
 	suffix   string
 	platform string
@@ -192,7 +193,8 @@ func fetchClientRelease(ctx context.Context, client *http.Client, releaseURL str
 		assets[asset.Name] = releaseAsset{size: asset.Size, url: asset.BrowserDownloadURL}
 	}
 	for _, target := range clientInstallerTargets {
-		for _, name := range []string{"pier-desktop-" + tag + "-" + target.suffix, "pier-mobile-" + tag + "-" + target.suffix} {
+		for _, prefix := range []string{"pier-", "pier-desktop-", "pier-mobile-"} {
+			name := prefix + tag + "-" + target.suffix
 			asset, ok := assets[name]
 			if !ok || asset.url == "" {
 				continue
@@ -205,6 +207,7 @@ func fetchClientRelease(ctx context.Context, client *http.Client, releaseURL str
 				Size:     asset.size,
 				URL:      asset.url,
 			})
+			break
 		}
 	}
 	if len(release.Assets) == 0 {
