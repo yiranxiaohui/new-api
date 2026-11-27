@@ -36,6 +36,37 @@ func TestUserCacheRoundTripsPerUserRatio(t *testing.T) {
 	assert.InDelta(t, 0.7, cached.GetRatio(), 1e-9)
 }
 
+// Publishing user metadata compares fresh database snapshots, which carry
+// distinct pointers for the same Ratio and MaxConcurrency values. Every admin
+// edit of such a user failed with "changed repeatedly" before the comparison
+// looked through the pointers.
+func TestPublishUserAuthCacheWithPointerOverrides(t *testing.T) {
+	truncateTables(t)
+	useUserCacheMiniRedis(t)
+
+	ratio, maxConcurrency := 0.7, 5
+	user := User{
+		Username:       "publish-pointer-overrides",
+		Password:       "password",
+		Role:           common.RoleCommonUser,
+		Status:         common.UserStatusEnabled,
+		Group:          "default",
+		Ratio:          &ratio,
+		MaxConcurrency: &maxConcurrency,
+		AuthVersion:    1,
+	}
+	require.NoError(t, DB.Create(&user).Error)
+	require.NoError(t, populateUserCache(user))
+
+	require.NoError(t, PublishUserAuthCache(user.Id))
+	cached, err := cacheGetUserBase(user.Id)
+	require.NoError(t, err)
+	require.NotNil(t, cached.Ratio)
+	assert.InDelta(t, 0.7, *cached.Ratio, 1e-9)
+	require.NotNil(t, cached.MaxConcurrency)
+	assert.Equal(t, 5, *cached.MaxConcurrency)
+}
+
 // A user without a per-user ratio must stay neutral (1.0) after a cache hit.
 func TestUserCacheRoundTripsNilRatioAsNeutral(t *testing.T) {
 	truncateTables(t)

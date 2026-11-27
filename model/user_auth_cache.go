@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"time"
 
@@ -255,6 +256,8 @@ func PublishUserAuthCache(userId int) error {
 	}
 	// Group and profile updates keep the same authentication version. Re-read
 	// after publishing so a delayed refresh repairs any newer metadata it replaced.
+	// Each read allocates its own Ratio and MaxConcurrency pointers, so compare
+	// the values they point to rather than their addresses.
 	for range 3 {
 		if err := updateUserCache(*authoritative); err != nil {
 			return err
@@ -265,7 +268,7 @@ func PublishUserAuthCache(userId int) error {
 		}
 		previousBase, verifiedBase := authoritative.ToBaseUser(), verified.ToBaseUser()
 		previousBase.Quota, verifiedBase.Quota = 0, 0
-		if *previousBase == *verifiedBase {
+		if reflect.DeepEqual(previousBase, verifiedBase) {
 			return nil
 		}
 		authoritative = verified
