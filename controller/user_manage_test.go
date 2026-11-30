@@ -707,8 +707,8 @@ func TestUpdateUserGroupRatiosValidatesAndNormalizes(t *testing.T) {
 
 // Saving notification settings starts from what the user stored: fields the
 // form does not manage stay, and switches an older client leaves out keep
-// their stored values. Only administrators change the channel and upstream
-// switches, and a threshold of 0 means the site default.
+// their stored values. Only administrators change the channel, invoice and
+// upstream switches, and a threshold of 0 means the site default.
 func TestUpdateUserSettingKeepsWhatTheRequestLeavesOut(t *testing.T) {
 	on, off := true, false
 	stored := dto.UserSetting{
@@ -717,6 +717,7 @@ func TestUpdateUserSettingKeepsWhatTheRequestLeavesOut(t *testing.T) {
 		QuotaWarningThreshold:            500000,
 		QuotaWarningEnabled:              &off,
 		ChannelNotifyEnabled:             &on,
+		InvoiceNotifyEnabled:             &on,
 		UpstreamModelUpdateNotifyEnabled: true,
 		Language:                         "zhCN",
 		SidebarModules:                   `{"chat":{"enabled":true}}`,
@@ -726,7 +727,7 @@ func TestUpdateUserSettingKeepsWhatTheRequestLeavesOut(t *testing.T) {
 		setting.Language, setting.SidebarModules, setting.BillingPreference = stored.Language, stored.SidebarModules, stored.BillingPreference
 		return setting
 	}
-	switchesChanged := `{"notify_type":"email","quota_warning_threshold":0,"quota_warning_enabled":true,"channel_notify_enabled":false,"upstream_model_update_notify_enabled":false}`
+	switchesChanged := `{"notify_type":"email","quota_warning_threshold":0,"quota_warning_enabled":true,"channel_notify_enabled":false,"invoice_notify_enabled":false,"upstream_model_update_notify_enabled":false}`
 	for _, tc := range []struct {
 		name        string
 		role        int
@@ -741,7 +742,7 @@ func TestUpdateUserSettingKeepsWhatTheRequestLeavesOut(t *testing.T) {
 			wantSuccess: true,
 			want: kept(dto.UserSetting{
 				NotifyType: dto.NotifyTypeWebhook, WebhookUrl: "https://example.com/hook", WebhookSecret: "hook-secret",
-				QuotaWarningThreshold: 2000, QuotaWarningEnabled: &off, ChannelNotifyEnabled: &on, UpstreamModelUpdateNotifyEnabled: true,
+				QuotaWarningThreshold: 2000, QuotaWarningEnabled: &off, ChannelNotifyEnabled: &on, InvoiceNotifyEnabled: &on, UpstreamModelUpdateNotifyEnabled: true,
 				AcceptUnsetRatioModel: true, RecordIpLog: true,
 			}),
 		},
@@ -750,14 +751,14 @@ func TestUpdateUserSettingKeepsWhatTheRequestLeavesOut(t *testing.T) {
 			role:        common.RoleAdminUser,
 			body:        switchesChanged,
 			wantSuccess: true,
-			want:        kept(dto.UserSetting{NotifyType: dto.NotifyTypeEmail, QuotaWarningEnabled: &on, ChannelNotifyEnabled: &off}),
+			want:        kept(dto.UserSetting{NotifyType: dto.NotifyTypeEmail, QuotaWarningEnabled: &on, ChannelNotifyEnabled: &off, InvoiceNotifyEnabled: &off}),
 		},
 		{
 			name:        "user cannot change the administrator switches",
 			role:        common.RoleCommonUser,
 			body:        switchesChanged,
 			wantSuccess: true,
-			want:        kept(dto.UserSetting{NotifyType: dto.NotifyTypeEmail, QuotaWarningEnabled: &on, ChannelNotifyEnabled: &on, UpstreamModelUpdateNotifyEnabled: true}),
+			want:        kept(dto.UserSetting{NotifyType: dto.NotifyTypeEmail, QuotaWarningEnabled: &on, ChannelNotifyEnabled: &on, InvoiceNotifyEnabled: &on, UpstreamModelUpdateNotifyEnabled: true}),
 		},
 		{
 			name: "negative threshold",

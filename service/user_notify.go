@@ -3,11 +3,13 @@ package service
 import (
 	"bytes"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -40,17 +42,8 @@ func NotifyUpstreamModelUpdateWatchers(render func(lang string) (subject string,
 // notifyAdmins sends a notice to each enabled administrator for whom receives
 // returns true, and returns how many notices it sent.
 func notifyAdmins(notifyType string, receives func(role int, setting dto.UserSetting) bool, render func(lang string) (subject string, content string)) int {
-	var users []model.User
-	if err := model.DB.
-		Select("id", "email", "role", "status", "setting").
-		Where("status = ? AND role >= ?", common.UserStatusEnabled, common.RoleAdminUser).
-		Find(&users).Error; err != nil {
-		common.SysLog(common.LogText("failed to query administrators to notify: %s", err.Error()))
-		return 0
-	}
-
 	sentCount := 0
-	for _, user := range users {
+	for _, user := range enabledAdministrators() {
 		userSetting := user.GetSetting()
 		if !receives(user.Role, userSetting) {
 			continue
@@ -63,6 +56,79 @@ func notifyAdmins(notifyType string, receives func(role int, setting dto.UserSet
 		sentCount++
 	}
 	return sentCount
+}
+
+// NotifyInvoiceRequested emails a new invoice request to every enabled
+// administrator who receives invoice request emails. Until they choose, the
+// root user receives them and other administrators do not. The email goes to
+// the administrator's saved notification email, else their account email,
+// whatever notification method they chose, in their saved language.
+func NotifyInvoiceRequested(invoice *model.Invoice, applicant string, orderCount int) {
+	titleTypeKey := i18n.MsgInvoiceTitleTypePersonal
+	if invoice.TitleType == model.InvoiceTitleTypeCompany {
+		titleTypeKey = i18n.MsgInvoiceTitleTypeCompany
+	}
+	taxNo, remark := invoice.TaxNo, invoice.Remark
+	if taxNo == "" {
+		taxNo = "-"
+	}
+	if remark == "" {
+		remark = "-"
+	}
+	link := strings.TrimRight(system_setting.ServerAddress, "/") + "/invoices"
+	// The applicant typed most of these fields, and the email body is HTML.
+	params := map[string]any{
+		"Username":   html.EscapeString(applicant),
+		"UserId":     invoice.UserId,
+		"InvoiceNo":  html.EscapeString(invoice.InvoiceNo),
+		"TitleName":  html.EscapeString(invoice.TitleName),
+		"TaxNo":      html.EscapeString(taxNo),
+		"Money":      fmt.Sprintf("%.2f", invoice.Money),
+		"OrderCount": orderCount,
+		"Email":      html.EscapeString(invoice.Email),
+		"Remark":     html.EscapeString(remark),
+		"Link":       html.EscapeString(link),
+	}
+	notice := "invoice_request " + invoice.InvoiceNo
+	for _, user := range enabledAdministrators() {
+		userSetting := user.GetSetting()
+		receives := user.Role == common.RoleRootUser
+		if userSetting.InvoiceNotifyEnabled != nil {
+			receives = *userSetting.InvoiceNotifyEnabled
+		}
+		if !receives {
+			continue
+		}
+		email := userSetting.NotificationEmail
+		if email == "" {
+			email = user.Email
+		}
+		if email == "" {
+			common.SysLog(common.LogText("user %d has no email, skip sending email", user.Id))
+			continue
+		}
+		lang := userSetting.Language
+		params["TitleType"] = i18n.Translate(lang, titleTypeKey)
+		subject := i18n.Translate(lang, i18n.MsgInvoiceRequestNotifySubject, params)
+		content := i18n.Translate(lang, i18n.MsgInvoiceRequestNotifyContent, params)
+		if err := common.SendEmail(subject, email, content); err != nil {
+			common.SysLog(common.LogText("failed to send notice %s to user %d: %s", notice, user.Id, err.Error()))
+		}
+	}
+}
+
+// enabledAdministrators returns every enabled administrator with the fields a
+// notice needs, or nil when the query fails.
+func enabledAdministrators() []model.User {
+	var users []model.User
+	if err := model.DB.
+		Select("id", "email", "role", "status", "setting").
+		Where("status = ? AND role >= ?", common.UserStatusEnabled, common.RoleAdminUser).
+		Find(&users).Error; err != nil {
+		common.SysLog(common.LogText("failed to query administrators to notify: %s", err.Error()))
+		return nil
+	}
+	return users
 }
 
 func NotifyUser(userId int, userEmail string, userSetting dto.UserSetting, data dto.Notify) error {

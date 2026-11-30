@@ -91,6 +91,12 @@ channel.upstream_update_added_models: "Added model examples (showing {{.Shown}}/
 channel.upstream_update_removed_models: "Removed model examples (showing {{.Shown}}/{{.Total}}): {{.Models}}"
 channel.upstream_update_failed_channels: "Failed channel IDs (showing {{.Shown}}/{{.Total}}): {{.Ids}}"
 channel.upstream_update_more_omitted: " ({{.Count}} more omitted)"
+
+# Invoice request emails sent to administrators who receive them
+invoice.request_notify_subject: "New invoice request {{.InvoiceNo}}"
+invoice.request_notify_content: "{{.Username}} (#{{.UserId}}) submitted invoice request <b>{{.InvoiceNo}}</b>.<br/>Title type: {{.TitleType}}<br/>Title: {{.TitleName}}<br/>Tax ID: {{.TaxNo}}<br/>Amount: {{.Money}}<br/>Orders: {{.OrderCount}}<br/>Recipient email: {{.Email}}<br/>Remark: {{.Remark}}<br/>Review it at: <a href='{{.Link}}'>{{.Link}}</a>"
+invoice.title_type_personal: "Personal"
+invoice.title_type_company: "Company"
 common.invalid_params: "Invalid parameters"
 auth.not_logged_in: "Unauthorized, not logged in and no access token provided"
 app_auth.disabled: "App authorization is not enabled on this site"

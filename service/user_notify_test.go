@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -188,4 +189,95 @@ func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 			"channel_test 通道测试完成",
 		},
 	}, received)
+}
+
+// A new invoice request is emailed to every enabled administrator whose
+// invoice switch is on, whatever notification method they chose, at their
+// saved notification email or else their account email, in their saved
+// language. Until an administrator chooses, root receives it and other
+// administrators do not. What the applicant typed is escaped in the HTML body.
+func TestInvoiceRequestEmailsFollowEachAdministratorsSwitch(t *testing.T) {
+	previousDB, previousServer := model.DB, system_setting.ServerAddress
+	previousTransport := http.DefaultTransport
+	common.OptionMapRWMutex.Lock()
+	previousOptions := common.OptionMap
+	common.OptionMap = map[string]string{"EmailProvider": "resend", "ResendApiKey": "test-key", "ResendFrom": "sender@example.com"}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		model.DB, system_setting.ServerAddress = previousDB, previousServer
+		http.DefaultTransport = previousTransport
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previousOptions
+		common.OptionMapRWMutex.Unlock()
+	})
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := database.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	require.NoError(t, database.AutoMigrate(&model.User{}))
+	model.DB = database
+	system_setting.ServerAddress = "https://console.example.com/"
+
+	type email struct{ Subject, HTML string }
+	received := map[string][]email{}
+	http.DefaultTransport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		var body struct {
+			To      []string `json:"to"`
+			Subject string   `json:"subject"`
+			HTML    string   `json:"html"`
+		}
+		require.NoError(t, common.DecodeJson(request.Body, &body))
+		for _, to := range body.To {
+			received[to] = append(received[to], email{body.Subject, body.HTML})
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"email-id"}`)), Header: make(http.Header)}, nil
+	})
+
+	on, off := true, false
+	for _, user := range []struct {
+		name     string
+		role     int
+		status   int
+		email    string
+		setting  dto.UserSetting
+		receives *bool
+	}{
+		{"root-never-chose", common.RoleRootUser, common.UserStatusEnabled, "root@example.com", dto.UserSetting{NotifyType: dto.NotifyTypeWebhook, WebhookUrl: "https://example.com/hook"}, nil},
+		{"root-turned-off", common.RoleRootUser, common.UserStatusEnabled, "root-off@example.com", dto.UserSetting{}, &off},
+		{"admin-never-chose", common.RoleAdminUser, common.UserStatusEnabled, "admin@example.com", dto.UserSetting{}, nil},
+		{"admin-turned-on", common.RoleAdminUser, common.UserStatusEnabled, "admin-on@example.com", dto.UserSetting{NotifyType: dto.NotifyTypeEmail, NotificationEmail: "billing@example.com", Language: "zhCN"}, &on},
+		{"admin-without-email", common.RoleAdminUser, common.UserStatusEnabled, "", dto.UserSetting{}, &on},
+		{"disabled-admin-turned-on", common.RoleAdminUser, common.UserStatusDisabled, "disabled@example.com", dto.UserSetting{}, &on},
+		{"user-with-switch-stored-on", common.RoleCommonUser, common.UserStatusEnabled, "user@example.com", dto.UserSetting{}, &on},
+	} {
+		user.setting.InvoiceNotifyEnabled = user.receives
+		setting, err := common.Marshal(user.setting)
+		require.NoError(t, err)
+		require.NoError(t, database.Create(&model.User{Username: user.name, Email: user.email, Role: user.role, Status: user.status, Setting: string(setting), AffCode: user.name}).Error)
+	}
+
+	NotifyInvoiceRequested(&model.Invoice{
+		UserId: 42, InvoiceNo: "INV1TEST", TitleType: model.InvoiceTitleTypeCompany,
+		TitleName: "ACME <b>Ltd</b>", TaxNo: "91310000", Email: "buyer@example.com", Money: 12.5,
+	}, "alice<script>", 2)
+
+	link := "<a href='https://console.example.com/invoices'>https://console.example.com/invoices</a>"
+	assert.Equal(t, map[string][]email{
+		"root@example.com": {{
+			Subject: "New invoice request INV1TEST",
+			HTML:    "alice&lt;script&gt; (#42) submitted invoice request <b>INV1TEST</b>.<br/>Title type: Company<br/>Title: ACME &lt;b&gt;Ltd&lt;/b&gt;<br/>Tax ID: 91310000<br/>Amount: 12.50<br/>Orders: 2<br/>Recipient email: buyer@example.com<br/>Remark: -<br/>Review it at: " + link,
+		}},
+		"billing@example.com": {{
+			Subject: "新的开票申请 INV1TEST",
+			HTML:    "用户 alice&lt;script&gt;（#42）提交了开票申请 <b>INV1TEST</b>。<br/>抬头类型：企业<br/>抬头名称：ACME &lt;b&gt;Ltd&lt;/b&gt;<br/>税号：91310000<br/>金额：12.50<br/>订单数：2<br/>接收邮箱：buyer@example.com<br/>备注：-<br/>处理入口：" + link,
+		}},
+	}, received)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
 }

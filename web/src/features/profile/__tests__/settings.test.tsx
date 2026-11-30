@@ -240,7 +240,7 @@ describe('notifications a user receives', () => {
     { name: 'admin', role: ROLE.ADMIN, channel: false },
     { name: 'root', role: ROLE.SUPER_ADMIN, channel: true },
   ])(
-    'a $name who never chose sees the reminder on and the channel switch as $channel',
+    'a $name who never chose sees the reminder on and the channel and invoice switches as $channel',
     (row) => {
       renderNotificationTab(row.role, { notify_type: 'email' })
       expect(
@@ -249,15 +249,20 @@ describe('notifications a user receives', () => {
       const channel = screen.queryByRole('switch', {
         name: 'Channel notifications',
       })
+      const invoice = screen.queryByRole('switch', {
+        name: 'Invoice requests',
+      })
       const upstream = screen.queryByRole('switch', {
         name: 'Upstream Model Updates',
       })
       if (row.channel === undefined) {
         expect(channel).not.toBeInTheDocument()
+        expect(invoice).not.toBeInTheDocument()
         expect(upstream).not.toBeInTheDocument()
         return
       }
       expect(channel?.getAttribute('aria-checked')).toBe(String(row.channel))
+      expect(invoice?.getAttribute('aria-checked')).toBe(String(row.channel))
       expect(upstream).not.toBeChecked()
     }
   )
@@ -330,7 +335,18 @@ describe('notifications a user receives', () => {
     })
     await save(onUpdate)
     expect(sentBody(put)).not.toHaveProperty('channel_notify_enabled')
+    expect(sentBody(put)).not.toHaveProperty('invoice_notify_enabled')
     expect(sentBody(put)).not.toHaveProperty('quota_warning_enabled')
+  })
+
+  it('root turning invoice request emails off saves the switch', async () => {
+    const put = mockSave(ROLE.SUPER_ADMIN, { notify_type: 'email' })
+    const onUpdate = renderNotificationTab(ROLE.SUPER_ADMIN, {
+      notify_type: 'email',
+    })
+    fireEvent.click(screen.getByRole('switch', { name: 'Invoice requests' }))
+    await save(onUpdate)
+    expect(sentBody(put)).toMatchObject({ invoice_notify_enabled: false })
   })
 
   it('an admin turning channel notifications on saves the switch', async () => {

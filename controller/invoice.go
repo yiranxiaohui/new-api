@@ -10,8 +10,10 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 )
 
@@ -116,6 +118,8 @@ func CreateInvoice(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	applicant, orderCount := c.GetString("username"), len(orders)
+	gopool.Go(func() { service.NotifyInvoiceRequested(inv, applicant, orderCount) })
 	if req.SaveAsDefault {
 		saveDefaultInvoiceTitle(userId, &req)
 	}

@@ -116,6 +116,14 @@ const (
 	MsgChannelUpstreamUpdateMoreOmitted     = "channel.upstream_update_more_omitted"
 )
 
+// Invoice request emails sent to administrators who receive them
+const (
+	MsgInvoiceRequestNotifySubject = "invoice.request_notify_subject"
+	MsgInvoiceRequestNotifyContent = "invoice.request_notify_content"
+	MsgInvoiceTitleTypePersonal    = "invoice.title_type_personal"
+	MsgInvoiceTitleTypeCompany     = "invoice.title_type_company"
+)
+
 // Messages for fork management and application APIs.
 const (
 	MsgInvalidParams             = "common.invalid_params"

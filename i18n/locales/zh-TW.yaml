@@ -92,6 +92,12 @@ channel.upstream_update_added_models: "新增模型範例（顯示 {{.Shown}}/{{
 channel.upstream_update_removed_models: "刪除模型範例（顯示 {{.Shown}}/{{.Total}}）：{{.Models}}"
 channel.upstream_update_failed_channels: "失敗管道 ID（顯示 {{.Shown}}/{{.Total}}）：{{.Ids}}"
 channel.upstream_update_more_omitted: "（其餘 {{.Count}} 個已省略）"
+
+# 發給接收開票申請郵件的管理員
+invoice.request_notify_subject: "新的開票申請 {{.InvoiceNo}}"
+invoice.request_notify_content: "使用者 {{.Username}}（#{{.UserId}}）提交了開票申請 <b>{{.InvoiceNo}}</b>。<br/>抬頭類型：{{.TitleType}}<br/>抬頭名稱：{{.TitleName}}<br/>稅號：{{.TaxNo}}<br/>金額：{{.Money}}<br/>訂單數：{{.OrderCount}}<br/>接收信箱：{{.Email}}<br/>備註：{{.Remark}}<br/>處理入口：<a href='{{.Link}}'>{{.Link}}</a>"
+invoice.title_type_personal: "個人"
+invoice.title_type_company: "企業"
 common.invalid_params: "無效的參數"
 auth.not_logged_in: "無權進行此操作，未登入且未提供 access token"
 app_auth.disabled: "本站未開啟應用授權"

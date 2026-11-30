@@ -92,6 +92,12 @@ channel.upstream_update_added_models: "新增模型示例（展示 {{.Shown}}/{{
 channel.upstream_update_removed_models: "删除模型示例（展示 {{.Shown}}/{{.Total}}）：{{.Models}}"
 channel.upstream_update_failed_channels: "失败渠道 ID（展示 {{.Shown}}/{{.Total}}）：{{.Ids}}"
 channel.upstream_update_more_omitted: "（其余 {{.Count}} 个已省略）"
+
+# 发给接收开票申请邮件的管理员
+invoice.request_notify_subject: "新的开票申请 {{.InvoiceNo}}"
+invoice.request_notify_content: "用户 {{.Username}}（#{{.UserId}}）提交了开票申请 <b>{{.InvoiceNo}}</b>。<br/>抬头类型：{{.TitleType}}<br/>抬头名称：{{.TitleName}}<br/>税号：{{.TaxNo}}<br/>金额：{{.Money}}<br/>订单数：{{.OrderCount}}<br/>接收邮箱：{{.Email}}<br/>备注：{{.Remark}}<br/>处理入口：<a href='{{.Link}}'>{{.Link}}</a>"
+invoice.title_type_personal: "个人"
+invoice.title_type_company: "企业"
 common.invalid_params: "无效的参数"
 auth.not_logged_in: "无权进行此操作，未登录且未提供 access token"
 app_auth.disabled: "本站未开启应用授权"
