@@ -18,8 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { FieldErrors, FieldPath } from 'react-hook-form'
 
+import type { TaskPluginOption } from '../api'
 import {
   CHANNEL_TYPE_OLLAMA,
+  CHANNEL_TYPE_TASK_PLUGIN,
   CLAUDE_FIELD_PASSTHROUGH_TYPES,
   MODEL_FETCHABLE_TYPES,
   OPENAI_FIELD_PASSTHROUGH_TYPES,
@@ -55,6 +57,7 @@ const CONFIGURATION_BLOCKS = {
     fields: [
       'status_code_mapping',
       'param_override',
+      'request_plugins',
       'header_override',
       'hide_upstream_errors',
       'hide_upstream_error_message',
@@ -137,13 +140,24 @@ function hasConfiguredJson(value: string | undefined): boolean {
   return true
 }
 
+/**
+ * `keyOptional` is true when the form may save without a key: edits keep the
+ * stored key, and login plugins get theirs from the login dialog. `plugin` is
+ * the plugin a plugin channel is bound to; what it can serve decides which
+ * settings apply.
+ */
 export function getChannelConfigurationState(
   values: ChannelFormValues,
   errors: FieldErrors<ChannelFormValues>,
-  isEditing: boolean
+  keyOptional: boolean,
+  plugin?: Pick<TaskPluginOption, 'provider' | 'responsesWebsocket'>
 ) {
-  const openaiPassthrough = OPENAI_FIELD_PASSTHROUGH_TYPES.has(values.type)
-  const claudePassthrough = CLAUDE_FIELD_PASSTHROUGH_TYPES.has(values.type)
+  const pluginChannel = values.type === CHANNEL_TYPE_TASK_PLUGIN
+  const relays = !pluginChannel || plugin?.provider === true
+  const openaiPassthrough =
+    relays && OPENAI_FIELD_PASSTHROUGH_TYPES.has(values.type)
+  const claudePassthrough =
+    relays && CLAUDE_FIELD_PASSTHROUGH_TYPES.has(values.type)
   const configured: Record<ChannelConfigurationBlock, boolean> = {
     modelMapping: hasConfiguredJson(values.model_mapping),
     routingStrategy: Boolean(
@@ -160,13 +174,15 @@ export function getChannelConfigurationState(
       ) ||
       hasConfiguredJson(values.status_code_mapping) ||
       hasConfiguredJson(values.param_override) ||
+      Boolean(values.request_plugins?.length) ||
       hasConfiguredJson(values.header_override),
     requestProcessing: Boolean(
       (values.type === 1 && values.force_format) ||
       values.thinking_to_content ||
       (values.type !== CHANNEL_TYPE_ADVANCED_CUSTOM &&
         values.pass_through_body_enabled) ||
-      (supportsResponsesWebSocket(values.type) &&
+      ((supportsResponsesWebSocket(values.type) ||
+        (pluginChannel && plugin?.responsesWebsocket === true)) &&
         values.responses_websocket_enabled) ||
       (values.type === CHANNEL_TYPE_OLLAMA && values.ollama_openai_chat) ||
       values.system_prompt?.trim() ||
@@ -191,7 +207,8 @@ export function getChannelConfigurationState(
       values.disable_task_polling_sleep
     ),
     upstreamModelDetection:
-      MODEL_FETCHABLE_TYPES.has(values.type) &&
+      (MODEL_FETCHABLE_TYPES.has(values.type) ||
+        (pluginChannel && plugin?.provider === true)) &&
       Boolean(
         values.upstream_model_update_check_enabled ||
         values.upstream_model_update_auto_sync_enabled ||
@@ -237,7 +254,7 @@ export function getChannelConfigurationState(
     values.name.trim() &&
     values.type > 0 &&
     values.models.trim() &&
-    (isEditing || values.key?.trim())
+    (keyOptional || values.key?.trim())
   ) {
     sections.connection = 'ready'
   }

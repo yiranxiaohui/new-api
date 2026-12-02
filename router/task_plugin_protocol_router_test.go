@@ -140,7 +140,8 @@ func TestTaskRoutesHonorUserConcurrency(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			engine.ServeHTTP(recorder, request)
 			// The request now reaches distribution (there are no channels).
-			assert.Equal(t, http.StatusServiceUnavailable, recorder.Code, recorder.Body.String())
+			assert.Equal(t, http.StatusNotFound, recorder.Code, recorder.Body.String())
+			assert.Contains(t, recorder.Body.String(), "model_not_found")
 			allowed, releaseAfter := service.TryAcquireUserConcurrency(user.Id, 1)
 			require.True(t, allowed, "a downstream failure must release the request's slot")
 			require.NotNil(t, releaseAfter)

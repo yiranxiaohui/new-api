@@ -29,7 +29,13 @@ var channelSyncLock sync.RWMutex
 // Injected by service package to avoid circular dependency.
 var ChannelConcurrencyChecker func(channelId int, maxConcurrency int) bool
 
+// channelCacheReloadLock runs one channel cache reload at a time, so a reload
+// that read the database earlier never publishes over a later one.
+var channelCacheReloadLock sync.Mutex
+
 func InitChannelCache() {
+	channelCacheReloadLock.Lock()
+	defer channelCacheReloadLock.Unlock()
 	if !common.MemoryCacheEnabled {
 		InvalidatePricingCache()
 		rebuildTaskAliasView()

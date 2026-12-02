@@ -28,14 +28,14 @@ func GetUserGroups(c *gin.Context) {
 	userGroup := ""
 	userRatio := 1.0
 	var userGroupRatios map[string]float64
-	userId := c.GetInt("id")
-	// 已登录用户读缓存，一次取到分组、专属倍率与分组倍率覆盖；匿名访问回退到分组查询。
-	if user, err := model.GetUserCache(userId); err == nil {
-		userGroup = user.Group
-		userRatio = user.GetRatio()
-		userGroupRatios = user.GetGroupRatios()
-	} else {
-		userGroup, _ = model.GetUserGroup(userId, false)
+	if userId := c.GetInt("id"); userId > 0 {
+		if user, err := model.GetUserCache(userId); err == nil {
+			userGroup = user.Group
+			userRatio = user.GetRatio()
+			userGroupRatios = user.GetGroupRatios()
+		} else {
+			userGroup, _ = model.GetUserGroup(userId, false)
+		}
 	}
 	userUsableGroups := service.GetUserUsableGroups(userGroup)
 	for groupName, _ := range ratio_setting.GetGroupRatioCopy() {
