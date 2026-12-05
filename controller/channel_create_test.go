@@ -258,3 +258,49 @@ func TestAddChannelPanicRollsBackWithoutSuccess(t *testing.T) {
 	assert.Zero(t, channels)
 	assert.Zero(t, abilities)
 }
+
+func TestChannelRPMCreateUpdateAndValidation(t *testing.T) {
+	rootID := setupChannelCreateTest(t)
+	response := postAddChannel(t, rootID, common.RoleRootUser, `{"mode":"single","channel":{"name":"rpm-api","type":1,"key":"test-key","models":"rpm-model","group":"default","max_rpm":60}}`)
+	var created struct {
+		Success bool `json:"success"`
+		Data    struct {
+			ID int `json:"id"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &created))
+	require.True(t, created.Success, response.Body.String())
+	id := created.Data.ID
+	t.Cleanup(func() { _, err := model.BatchDeleteChannels([]int{id}); require.NoError(t, err) })
+	for _, step := range []struct {
+		body    string
+		success bool
+		limit   int
+	}{
+		{`"name":"rpm-api-renamed"`, true, 60},
+		{`"max_rpm":120`, true, 120},
+		{`"max_rpm":-1`, false, 120},
+		{`"max_rpm":1.5`, false, 120},
+		{`"max_rpm":2147483648`, false, 120},
+		{`"max_rpm":0`, true, 0},
+	} {
+		response := putUpdateChannel(t, rootID, common.RoleRootUser, fmt.Sprintf(`{"id":%d,%s}`, id, step.body))
+		var result struct {
+			Success bool `json:"success"`
+		}
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		assert.Equal(t, step.success, result.Success, response.Body.String())
+		loaded, err := model.GetChannelById(id, true)
+		require.NoError(t, err)
+		assert.Equal(t, step.limit, loaded.GetMaxRPM())
+		assert.Equal(t, "test-key", loaded.Key)
+	}
+	for _, limit := range []string{"-1", "1.5", "2147483648"} {
+		response := postAddChannel(t, rootID, common.RoleRootUser, fmt.Sprintf(`{"mode":"single","channel":{"name":"invalid-rpm","type":1,"key":"test","models":"rpm-model","group":"default","max_rpm":%s}}`, limit))
+		var result struct {
+			Success bool `json:"success"`
+		}
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		assert.False(t, result.Success, response.Body.String())
+	}
+}

@@ -354,6 +354,9 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 				FilterKind: kind, Channel: channel,
 			}
 		}
+		if !channel.IsRPMAvailable() {
+			return nil, "", channelRPMSelectionError()
+		}
 		return channel, "", nil
 	}
 
@@ -368,7 +371,11 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 			if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled {
 				affinitySatisfied, _ = model.ChannelSatisfiesFilters(preferred, modelName, constraints.Filters)
 			}
-			if affinitySatisfied {
+			rpmLimited := affinitySatisfied && !preferred.IsRPMAvailable()
+			if rpmLimited && RequestPolicy(c).SessionMode == "strict" {
+				return nil, "", channelRPMSelectionError()
+			}
+			if affinitySatisfied && !rpmLimited {
 				if usingGroup == "auto" {
 					userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 					for _, g := range GetRequestAutoGroups(c, userGroup) {
@@ -388,7 +395,7 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 					MarkChannelAffinityUsed(c, usingGroup, preferred.Id)
 				}
 			}
-			if !affinityUsable && !ShouldKeepChannelAffinityOnChannelDisabled() {
+			if !affinityUsable && !rpmLimited && !ShouldKeepChannelAffinityOnChannelDisabled() {
 				ClearCurrentChannelAffinityCache(c)
 			}
 			if !affinityUsable && RequestPolicy(c).SessionMode == "strict" {
@@ -401,6 +408,9 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 		var err error
 		var configured bool
 		channel, selectGroup, err = CacheGetRandomSatisfiedChannel(retry)
+		if errors.Is(err, model.ErrChannelRPMLimit) {
+			return nil, selectGroup, channelRPMSelectionError()
+		}
 		if channel == nil && err == nil {
 			groups := []string{usingGroup}
 			if usingGroup == "auto" {

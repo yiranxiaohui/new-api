@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -28,6 +29,12 @@ var channelSyncLock sync.RWMutex
 // Returns true if the channel can accept more requests.
 // Injected by service package to avoid circular dependency.
 var ChannelConcurrencyChecker func(channelId int, maxConcurrency int) bool
+
+// ChannelRPMChecker only checks availability; the relay atomically consumes a
+// request immediately before each attempt, including pinned-channel attempts.
+var ChannelRPMChecker func(channelID int, maxRPM int) bool
+
+var ErrChannelRPMLimit = errors.New("channel RPM limit reached")
 
 // channelCacheReloadLock runs one channel cache reload at a time, so a reload
 // that read the database earlier never publishes over a later one.
@@ -152,7 +159,27 @@ func GetRandomSatisfiedChannel(
 		return nil, nil
 	}
 
-	if len(channels) == 1 {
+	// Keep the original priority order while filtering RPM capacity. Otherwise
+	// a tier consumed by an earlier attempt would shift the retry index and
+	// skip an available tier. Saturated tiers can fall back without a retry.
+	uniquePriorities := make(map[int]bool)
+	available := make([]int, 0, len(channels))
+	for _, id := range channels {
+		channel, ok := channelsIDM[id]
+		if !ok {
+			return nil, fmt.Errorf("database consistency error: channel #%d does not exist", id)
+		}
+		uniquePriorities[int(channel.GetPriority())] = true
+		if channel.IsRPMAvailable() {
+			available = append(available, id)
+		}
+	}
+	if len(available) == 0 {
+		return nil, ErrChannelRPMLimit
+	}
+	channels = available
+
+	if len(channels) == 1 && len(uniquePriorities) == 1 {
 		if channel, ok := channelsIDM[channels[0]]; ok {
 			// Check concurrency limit for single channel
 			maxConc := channel.GetMaxConcurrency()
@@ -164,14 +191,6 @@ func GetRandomSatisfiedChannel(
 		return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", channels[0])
 	}
 
-	uniquePriorities := make(map[int]bool)
-	for _, channelId := range channels {
-		if channel, ok := channelsIDM[channelId]; ok {
-			uniquePriorities[int(channel.GetPriority())] = true
-		} else {
-			return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", channelId)
-		}
-	}
 	var sortedUniquePriorities []int
 	for priority := range uniquePriorities {
 		sortedUniquePriorities = append(sortedUniquePriorities, priority)
@@ -181,7 +200,17 @@ func GetRandomSatisfiedChannel(
 	if retry >= len(uniquePriorities) {
 		retry = len(uniquePriorities) - 1
 	}
-	targetPriority := int64(sortedUniquePriorities[retry])
+	var targetPriority int64
+	foundPriority := false
+	for _, priority := range sortedUniquePriorities[retry:] {
+		if slices.ContainsFunc(channels, func(id int) bool { return channelsIDM[id].GetPriority() == int64(priority) }) {
+			targetPriority, foundPriority = int64(priority), true
+			break
+		}
+	}
+	if !foundPriority {
+		return nil, ErrChannelRPMLimit
+	}
 
 	// get the priority for the given retry number
 	var sumWeight = 0

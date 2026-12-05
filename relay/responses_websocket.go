@@ -320,6 +320,9 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			}
 			releaseConcurrency = release
 		}
+		if apiErr = service.AcquireChannelRPM(c, channel.Id, channel.GetMaxRPM()); apiErr != nil {
+			return apiErr
+		}
 		info = relaycommon.GenRelayInfoResponses(c, &create.Request)
 		info.ClientWs = s.client
 		info.IsStream = true
@@ -357,6 +360,13 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 					return types.NewErrorWithStatusCode(errors.New("channel concurrency limit reached"), types.ErrorCodeGetChannelFailed, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
 				}
 				releaseConcurrency = release
+			}
+			if apiErr = service.AcquireChannelRPM(c, channel.Id, channel.GetMaxRPM()); apiErr != nil {
+				_, pinned, _ := service.GetChannelConstraints(c).ResolvedPin()
+				if apiErr.StatusCode != http.StatusTooManyRequests || pinned || policy.SessionMode == "strict" {
+					return apiErr
+				}
+				continue
 			}
 			service.AppendUsedChannel(c, channel.Id)
 			if info == nil {

@@ -225,6 +225,13 @@ export const channelFormSchema = z
     priority: z.number().optional(),
     weight: z.number().optional(),
     max_concurrency: z.number().optional(),
+    max_rpm: z
+      .number()
+      .refine(
+        (value) => Number.isInteger(value) && value >= 0 && value <= 2147483647,
+        'Max RPM must be an integer between 0 and 2147483647'
+      )
+      .optional(),
     test_model: z.string().optional(),
     auto_ban: z.number().optional(),
     status: z.number(),
@@ -461,6 +468,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   priority: 0,
   weight: 0,
   max_concurrency: 0,
+  max_rpm: 0,
   test_model: '',
   auto_ban: 1,
   status: CHANNEL_STATUS.ENABLED,
@@ -664,6 +672,7 @@ export function transformChannelToFormDefaults(
     priority: channel.priority || 0,
     weight: channel.weight || 0,
     max_concurrency: channel.max_concurrency || 0,
+    max_rpm: channel.max_rpm ?? 0,
     test_model: channel.test_model || '',
     auto_ban: channel.auto_ban ?? 1,
     status: channel.status,
@@ -965,6 +974,7 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
     priority: formData.priority || null,
     weight: formData.weight || null,
     max_concurrency: formData.max_concurrency || null,
+    max_rpm: formData.max_rpm ?? 0,
     test_model: formData.test_model || null,
     auto_ban: formData.auto_ban ?? 1,
     status: formData.status,
@@ -1014,6 +1024,7 @@ export function transformFormDataToUpdatePayload(
     priority: formData.priority ?? 0,
     weight: formData.weight ?? 0,
     max_concurrency: formData.max_concurrency ?? 0,
+    max_rpm: formData.max_rpm ?? 0,
     test_model: formData.test_model || null,
     auto_ban: formData.auto_ban ?? 1,
     status_code_mapping: formData.status_code_mapping || null,

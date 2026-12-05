@@ -87,6 +87,7 @@ func main() {
 	}
 	// Inject concurrency checker into model package to avoid circular dependency
 	model.ChannelConcurrencyChecker = service.IsChannelConcurrencyAvailable
+	model.ChannelRPMChecker = service.IsChannelRPMAvailable
 
 	if common.MemoryCacheEnabled {
 		common.SysLog(common.LogText("memory cache enabled"))

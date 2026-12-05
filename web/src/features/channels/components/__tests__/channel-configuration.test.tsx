@@ -3789,10 +3789,11 @@ test.each([true, false])(
   }
 )
 
-test('preserves fork concurrency and error masking settings in the reorganized editor', async () => {
+test('preserves channel concurrency, RPM and error masking settings in the reorganized editor', async () => {
   editingChannel = {
     ...editingChannel,
     max_concurrency: 3,
+    max_rpm: 60,
     setting:
       '{"hide_upstream_errors":true,"hide_upstream_error_message":"Provider unavailable"}',
   }
@@ -3805,6 +3806,10 @@ test('preserves fork concurrency and error masking settings in the reorganized e
   const routing = screen.getByRole('tab', { name: /Routing & Mapping/ })
   expect(routing).toHaveAccessibleName(/Configured/)
   await user.click(routing)
+  expect(screen.getByLabelText('Max RPM')).toHaveValue(60)
+  fireEvent.change(screen.getByLabelText('Max RPM'), {
+    target: { value: '120' },
+  })
   expect(screen.getByLabelText('Max Concurrency')).toHaveValue(3)
   fireEvent.change(screen.getByLabelText('Max Concurrency'), {
     target: { value: '5' },
@@ -3825,11 +3830,47 @@ test('preserves fork concurrency and error masking settings in the reorganized e
   await waitFor(() => expect(put).toHaveBeenCalled())
   const payload = put.mock.calls[0]?.[1] as {
     max_concurrency: number
+    max_rpm: number
     setting: string
   }
   expect(payload.max_concurrency).toBe(5)
+  expect(payload.max_rpm).toBe(120)
   expect(JSON.parse(payload.setting)).toMatchObject({
     hide_upstream_errors: true,
     hide_upstream_error_message: 'Try later',
   })
 })
+
+test('clearing the channel RPM limit saves an explicit zero', async () => {
+  editingChannel = { ...editingChannel, max_rpm: 60 }
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
+  fireEvent.change(screen.getByLabelText('Max RPM'), { target: { value: '' } })
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  expect(put.mock.calls[0]?.[1]).toMatchObject({ max_rpm: 0 })
+})
+
+test.each([-1, 1.5, 2147483648])(
+  'invalid channel RPM %s prevents saving',
+  async (limit) => {
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = userEvent.setup()
+    render(<ConfigurationHarness currentRow={editingChannel} />)
+    await screen.findByDisplayValue('Existing channel')
+    await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
+    fireEvent.change(screen.getByLabelText('Max RPM'), {
+      target: { value: String(limit) },
+    })
+    await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+    expect(screen.getByLabelText('Max RPM')).toBeInvalid()
+    expect(put).not.toHaveBeenCalled()
+  }
+)

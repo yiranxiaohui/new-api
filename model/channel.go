@@ -56,6 +56,7 @@ type Channel struct {
 	HeaderOverride    *string `json:"header_override" gorm:"type:text"`
 	Remark            *string `json:"remark" gorm:"type:varchar(255)" validate:"max=255"`
 	MaxConcurrency    *int    `json:"max_concurrency" gorm:"default:0"` // 0 表示不限制
+	MaxRPM            *int    `json:"max_rpm" gorm:"default:0"`         // 0 means unlimited; shared by all models and keys
 	// add after v0.8.5
 	ChannelInfo ChannelInfo `json:"channel_info" gorm:"type:json"`
 
@@ -586,6 +587,18 @@ func (channel *Channel) GetMaxConcurrency() int {
 		return 0
 	}
 	return *channel.MaxConcurrency
+}
+
+func (channel *Channel) GetMaxRPM() int {
+	if channel.MaxRPM == nil {
+		return 0
+	}
+	return *channel.MaxRPM
+}
+
+func (channel *Channel) IsRPMAvailable() bool {
+	limit := channel.GetMaxRPM()
+	return limit <= 0 || ChannelRPMChecker == nil || ChannelRPMChecker(channel.Id, limit)
 }
 
 func (channel *Channel) GetBaseURL() string {

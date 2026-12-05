@@ -2425,6 +2425,33 @@ export function ChannelMutateDrawer({
 
       <FormField
         control={form.control}
+        name='max_rpm'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Max RPM')}</FormLabel>
+            <FormControl>
+              <Input
+                type='number'
+                min={0}
+                max={2147483647}
+                step={1}
+                placeholder='0'
+                {...field}
+                onChange={(e) => field.onChange(Number(e.target.value))}
+              />
+            </FormControl>
+            <FormDescription>
+              {t(
+                'Maximum request attempts in a rolling 60-second window, shared by all models and keys in this channel. Failed attempts count. 0 means unlimited.'
+              )}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+
+      <FormField
+        control={form.control}
         name='test_model'
         render={({ field }) => (
           <FormItem>

@@ -332,3 +332,61 @@ func TestRequestPolicyRoutingDatabaseMatrix(t *testing.T) {
 		})
 	}
 }
+
+func TestChannelRPMRoutingFallbackAndPins(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			dsn := os.Getenv(dialect.env)
+			if dialect.env != "" && dsn == "" {
+				t.Skip(dialect.env + " is not configured")
+			}
+			db := modelManagementDB(t, dialect.kind, dsn)
+			previousChecker := model.ChannelRPMChecker
+			// The checker represents the shared counter; actual consumption and
+			// concurrent requests are covered by the transport and limiter tests.
+			limited := map[int]bool{98101: true}
+			model.ChannelRPMChecker = func(id, _ int) bool { return !limited[id] }
+			t.Cleanup(func() { model.ChannelRPMChecker = previousChecker })
+			for i, priority := range []int64{100, 50, 1} {
+				channel := &model.Channel{Id: 98101 + i, Type: constant.ChannelTypeOpenAI, Name: "rpm-routing", Key: "test", Status: common.ChannelStatusEnabled, Models: "rpm-a,rpm-b", Group: "default", Priority: &priority, MaxRPM: common.GetPointer(1)}
+				require.NoError(t, channel.Insert())
+			}
+			for _, cached := range []bool{false, true} {
+				common.MemoryCacheEnabled = cached
+				model.InitChannelCache()
+				for _, name := range []string{"rpm-a", "rpm-b"} {
+					c := newPinRetryContext()
+					retry := &service.RetryParam{Ctx: c, TokenGroup: "default", ModelName: name}
+					channel, _, err := service.SelectChannelForRequest(c, name, retry)
+					require.Nil(t, err)
+					require.NotNil(t, channel)
+					assert.Equal(t, 98102, channel.Id, "saturated high priority must fall back without an upstream retry")
+					retry.SetRetry(1)
+					channel, _, err = service.SelectChannelForRequest(c, name, retry)
+					require.Nil(t, err)
+					require.NotNil(t, channel)
+					assert.Equal(t, 98102, channel.Id, "the first upstream retry must not skip the middle tier")
+				}
+				c := newPinRetryContext()
+				service.GetChannelConstraints(c).AddPin(dto.ChannelPin{ChannelId: 98101, Source: dto.PinSourceToken})
+				_, _, err := service.SelectChannelForRequest(c, "rpm-a", &service.RetryParam{Ctx: c, TokenGroup: "default", ModelName: "rpm-a"})
+				require.NotNil(t, err)
+				assert.Equal(t, http.StatusTooManyRequests, err.StatusCode)
+				limited[98102], limited[98103] = true, true
+				c = newPinRetryContext()
+				_, _, err = service.SelectChannelForRequest(c, "rpm-a", &service.RetryParam{Ctx: c, TokenGroup: "default", ModelName: "rpm-a"})
+				require.NotNil(t, err)
+				assert.Equal(t, http.StatusTooManyRequests, err.StatusCode)
+				limited[98102], limited[98103] = false, false
+			}
+			// Explicit zero must survive the database update and disable the cap.
+			require.NoError(t, db.Model(&model.Channel{Id: 98101, MaxRPM: common.GetPointer(0)}).Updates(&model.Channel{MaxRPM: common.GetPointer(0)}).Error)
+			model.InitChannelCache()
+			c := newPinRetryContext()
+			channel, _, err := service.SelectChannelForRequest(c, "rpm-a", &service.RetryParam{Ctx: c, TokenGroup: "default", ModelName: "rpm-a"})
+			require.Nil(t, err)
+			require.NotNil(t, channel)
+			assert.Equal(t, 98101, channel.Id)
+		})
+	}
+}

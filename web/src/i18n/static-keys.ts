@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'Max RPM must be an integer between 0 and 2147483647',
   // Users drawer: per-user group ratio validation (zod message).
   'Each group ratio must be a number between 0 and 100',
   'Referral withdrawals',

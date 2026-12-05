@@ -87,6 +87,7 @@ export const channelSchema = z.object({
   status_code_mapping: z.string().nullish(),
   priority: z.number().nullish(),
   max_concurrency: z.number().nullish(),
+  max_rpm: z.number().nullish(),
   auto_ban: z.number().nullish(),
   other_info: z.string().default(''),
   tag: z.string().nullish(),
@@ -406,6 +407,7 @@ export interface ChannelFormData {
   priority?: number
   weight?: number
   max_concurrency?: number
+  max_rpm?: number
   test_model?: string
   auto_ban?: number
   status: number

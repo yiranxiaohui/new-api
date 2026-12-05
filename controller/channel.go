@@ -585,6 +585,9 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	if channel == nil {
 		return fmt.Errorf("channel cannot be empty")
 	}
+	if limit := channel.GetMaxRPM(); limit < 0 || limit > 2147483647 {
+		return common.NewMessage("Max RPM must be an integer between 0 and 2147483647")
+	}
 
 	// 校验 channel settings
 	if err := channel.ValidateSettings(); err != nil {

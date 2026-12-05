@@ -237,6 +237,16 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 			concRelease = release
 		}
+		if rpmErr := service.AcquireChannelRPM(c, channel.Id, channel.GetMaxRPM()); rpmErr != nil {
+			newAPIError = rpmErr
+			_, pinned, _ := service.GetChannelConstraints(c).ResolvedPin()
+			if rpmErr.StatusCode != http.StatusTooManyRequests || pinned || service.RequestPolicy(c).SessionMode == "strict" {
+				break
+			}
+			// No adaptor ran, so initialize metadata to reselect on the next attempt.
+			relayInfo.InitChannelMeta(c)
+			continue
+		}
 
 		service.AppendUsedChannel(c, channel.Id)
 		if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
@@ -364,11 +374,15 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 			Type:    c.GetInt("channel_type"),
 			Name:    c.GetString("channel_name"),
 			AutoBan: &autoBanInt,
+			MaxRPM:  common.GetPointer(c.GetInt(string(constant.ContextKeyChannelMaxRPM))),
 		}
 		service.RequestPolicy(c).BeginAttempt(channel, info.UsingGroup)
 		return channel, nil
 	}
 	channel, selectGroup, err := service.CacheGetRandomSatisfiedChannel(retryParam)
+	if errors.Is(err, model.ErrChannelRPMLimit) {
+		return nil, service.ChannelRPMLimitError(c)
+	}
 	if err != nil {
 		return nil, types.NewError(errors.New(i18n.T(c, i18n.MsgRelayRetryGetChannelFailed, map[string]any{"Group": selectGroup, "Model": info.OriginModelName, "Error": err.Error()})), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
@@ -428,6 +442,10 @@ func RelayMidjourney(c *gin.Context) {
 	case relayconstant.RelayModeMidjourneyTaskImageSeed:
 		mjErr = relay.RelayMidjourneyTaskImageSeed(c)
 	default:
+		if reportErr = service.AcquireChannelRPM(c, c.GetInt("channel_id"), c.GetInt(string(constant.ContextKeyChannelMaxRPM))); reportErr != nil {
+			c.JSON(reportErr.StatusCode, gin.H{"description": reportErr.Error(), "type": string(reportErr.GetErrorCode()), "code": constant.MjRequestError})
+			return
+		}
 		if reportErr = midjourneyRequestPlugins(c, relayInfo); reportErr != nil {
 			code := constant.MjRequestError
 			if reportErr.StatusCode >= http.StatusInternalServerError {
@@ -774,6 +792,15 @@ func executeTaskSubmissionWith(
 				continue
 			}
 			taskConcRelease = release
+		}
+		if rpmErr := service.AcquireChannelRPM(c, channel.Id, channel.GetMaxRPM()); rpmErr != nil {
+			taskErr = service.TaskErrorWrapperLocal(rpmErr, string(rpmErr.GetErrorCode()), rpmErr.StatusCode)
+			_, pinned, _ := service.GetChannelConstraints(c).ResolvedPin()
+			if rpmErr.StatusCode != http.StatusTooManyRequests || pinned || relayInfo.LockedChannel != nil || policy.SessionMode == "strict" {
+				break
+			}
+			relayInfo.InitChannelMeta(c)
+			continue
 		}
 
 		service.AppendUsedChannel(c, channel.Id)

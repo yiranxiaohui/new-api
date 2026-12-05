@@ -112,3 +112,6 @@ payment.compliance_required: "Payment, redemption, subscription, and invitation 
 rate_limit.concurrency_reached: "You have reached the concurrency limit: at most {{.Max}} in-flight requests, please retry after one finishes"
 
 channel.notify_scheduled_subject: "Channel \"{{.Name}}\" (#{{.Id}}) plugin notification"
+
+rate_limit.channel_rpm_reached: "Channel request rate limit reached. Please retry later."
+rate_limit.channel_rpm_unavailable: "Channel rate limiter is temporarily unavailable. Please retry later."

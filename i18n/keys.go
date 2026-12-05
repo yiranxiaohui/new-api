@@ -21,6 +21,8 @@ const (
 
 	MsgRateLimitReached      = "rate_limit.reached"
 	MsgRateLimitTotalReached = "rate_limit.total_reached"
+	MsgChannelRPMLimit       = "rate_limit.channel_rpm_reached"
+	MsgChannelRPMUnavailable = "rate_limit.channel_rpm_unavailable"
 
 	MsgDistributorInvalidRequest               = "distributor.invalid_request"
 	MsgDistributorInvalidChannelId             = "distributor.invalid_channel_id"

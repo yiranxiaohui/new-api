@@ -113,3 +113,6 @@ payment.compliance_required: "支付、兌換碼、訂閱方案和邀請返利�
 rate_limit.concurrency_reached: "您已達到並發請求上限：最多 {{.Max}} 個進行中的請求，請稍後重試"
 
 channel.notify_scheduled_subject: "渠道「{{.Name}}」(#{{.Id}}) 外掛通知"
+
+rate_limit.channel_rpm_reached: "渠道請求頻率已達到上限，請稍後重試。"
+rate_limit.channel_rpm_unavailable: "渠道限流服務暫時無法使用，請稍後重試。"

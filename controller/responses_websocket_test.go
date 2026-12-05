@@ -1488,3 +1488,105 @@ func TestResponsesWebSocketPreRoutingRejectionsFollowHealthClassification(t *tes
 		})
 	}
 }
+
+func TestChannelRPMSharedAcrossHTTPAndWebSocketTurns(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	var forwarded atomic.Int32
+	terminal := `{"type":"response.completed","response":{"id":"rpm-response","status":"completed","model":"ws-billing","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}`
+	fixture := newResponsesWSBillingTest(t, `p * 2`, func(ws *websocket.Conn, _ *http.Request) {
+		for {
+			if _, _, err := ws.ReadMessage(); err != nil {
+				return
+			}
+			forwarded.Add(1)
+			if err := ws.WriteMessage(websocket.TextMessage, []byte(terminal)); err != nil {
+				return
+			}
+		}
+	}, terminal)
+	fixture.httpUpstream = func(w http.ResponseWriter, _ *http.Request) {
+		forwarded.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", terminal)
+	}
+	previousChecker := model.ChannelRPMChecker
+	model.ChannelRPMChecker = service.IsChannelRPMAvailable
+	t.Cleanup(func() { model.ChannelRPMChecker = previousChecker })
+	require.NoError(t, model.DB.Model(fixture.channel).Update("max_rpm", 2).Error)
+
+	for _, wantStatus := range []int{http.StatusOK, http.StatusTooManyRequests} {
+		if wantStatus == http.StatusTooManyRequests {
+			// Simulate a channel that passed the selection check before its
+			// budget was consumed by another request. The relay must enforce it.
+			model.ChannelRPMChecker = nil
+		}
+		request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"hello","stream":true}`))
+		require.NoError(t, err)
+		request.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+		request.Header.Set("Content-Type", "application/json")
+		response, err := http.DefaultClient.Do(request)
+		require.NoError(t, err)
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, wantStatus, response.StatusCode, "%s", body)
+		if wantStatus == http.StatusTooManyRequests {
+			assert.Contains(t, string(body), "channel_rpm_limit_exceeded")
+			break
+		}
+		<-fixture.httpDone
+		// Each create on an already connected socket must check the same budget.
+		for _, wantType := range []string{"response.completed", "error"} {
+			require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hello"}`)))
+			require.NoError(t, fixture.client.SetReadDeadline(time.Now().Add(3*time.Second)))
+			_, data, err := fixture.client.ReadMessage()
+			require.NoError(t, err)
+			var event struct {
+				Type   string `json:"type"`
+				Status int    `json:"status"`
+			}
+			require.NoError(t, common.Unmarshal(data, &event))
+			require.Equal(t, wantType, event.Type, "%s", data)
+			if wantType == "error" {
+				assert.Equal(t, http.StatusTooManyRequests, event.Status)
+			}
+		}
+	}
+	fixture.closeAndWait(t)
+	assert.Equal(t, int32(2), forwarded.Load(), "rejected requests must never reach upstream")
+	var logs []model.Log
+	require.NoError(t, model.LOG_DB.Where("type = ?", model.LogTypeConsume).Find(&logs).Error)
+	assert.Len(t, logs, 2, "rejected requests must not be billed")
+}
+
+func TestChannelRPMCountsFailedUpstreamAttempts(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	fixture := newResponsesWSBillingTest(t, `p * 2`, func(*websocket.Conn, *http.Request) {})
+	var forwarded atomic.Int32
+	fixture.httpUpstream = func(w http.ResponseWriter, _ *http.Request) {
+		forwarded.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, `{"error":{"message":"test upstream failed","type":"upstream_error"}}`)
+	}
+	previousChecker, previousRetries := model.ChannelRPMChecker, common.RetryTimes
+	model.ChannelRPMChecker, common.RetryTimes = service.IsChannelRPMAvailable, 0
+	t.Cleanup(func() { model.ChannelRPMChecker, common.RetryTimes = previousChecker, previousRetries })
+	require.NoError(t, model.DB.Model(fixture.channel).Updates(map[string]any{"max_rpm": 1, "auto_ban": 0}).Error)
+	for _, expected := range []int{http.StatusBadGateway, http.StatusTooManyRequests} {
+		request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"hello"}`))
+		require.NoError(t, err)
+		request.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+		request.Header.Set("Content-Type", "application/json")
+		response, err := http.DefaultClient.Do(request)
+		require.NoError(t, err)
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, expected, response.StatusCode, "%s", body)
+	}
+	<-fixture.httpDone
+	assert.Equal(t, int32(1), forwarded.Load())
+	require.NoError(t, model.DB.First(fixture.user, fixture.user.Id).Error)
+	assert.Equal(t, 100000, fixture.user.Quota, "failure refunds money but not the RPM attempt")
+}

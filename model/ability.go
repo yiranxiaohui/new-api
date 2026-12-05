@@ -155,10 +155,36 @@ func GetChannel(
 		if retry >= len(priorities) {
 			retry = len(priorities) - 1
 		}
-		targetPriority := priorities[retry]
-		abilities = lo.Filter(abilities, func(ability Ability, _ int) bool {
-			return ability.Priority == nil && targetPriority == 0 || ability.Priority != nil && *ability.Priority == targetPriority
-		})
+		// RPM saturation must not renumber the priorities used by retries.
+		var available []Ability
+		for _, priority := range priorities[retry:] {
+			for _, ability := range abilities {
+				abilityPriority := int64(0)
+				if ability.Priority != nil {
+					abilityPriority = *ability.Priority
+				}
+				if abilityPriority != priority {
+					continue
+				}
+				if ChannelRPMChecker != nil {
+					channel, err := GetChannelById(ability.ChannelId, false)
+					if err != nil {
+						return nil, err
+					}
+					if !channel.IsRPMAvailable() {
+						continue
+					}
+				}
+				available = append(available, ability)
+			}
+			if len(available) > 0 {
+				break
+			}
+		}
+		if len(available) == 0 {
+			return nil, ErrChannelRPMLimit
+		}
+		abilities = available
 	}
 	channel := Channel{}
 	if len(abilities) > 0 {
