@@ -52,7 +52,7 @@ func Distribute() func(c *gin.Context) {
 			return
 		}
 		_, pinned, _ := constraints.ResolvedPin()
-		if !pinned {
+		if !pinned || common.GetContextKeyInt(c, constant.ContextKeyWorkspaceId) > 0 {
 			// Select a channel for the user
 			// check token model mapping
 			modelLimitEnable := common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled)
@@ -73,7 +73,8 @@ func Distribute() func(c *gin.Context) {
 					return
 				}
 			}
-
+		}
+		if !pinned {
 			if shouldSelectChannel {
 				if modelRequest.Model == "" {
 					abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorModelNameRequired))
@@ -612,7 +613,7 @@ func getTaskOriginModelName(c *gin.Context) string {
 	}
 
 	userId := c.GetInt("id")
-	if task, exist, err := model.GetByTaskId(userId, taskId); err == nil && exist && task != nil {
+	if task, exist, err := model.GetTaskInWorkspace(userId, common.GetContextKeyInt(c, constant.ContextKeyWorkspaceId), taskId); err == nil && exist && task != nil {
 		return task.Properties.OriginModelName
 	}
 	return ""

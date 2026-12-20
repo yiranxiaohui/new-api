@@ -16,7 +16,8 @@ import (
 )
 
 type SubscriptionCreemPayRequest struct {
-	PlanId int `json:"plan_id"`
+	WorkspaceId int `json:"workspace_id"`
+	PlanId      int `json:"plan_id"`
 }
 
 func SubscriptionRequestCreemPay(c *gin.Context) {
@@ -69,16 +70,9 @@ func SubscriptionRequestCreemPay(c *gin.Context) {
 		return
 	}
 
-	if plan.MaxPurchasePerUser > 0 {
-		count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if count >= int64(plan.MaxPurchasePerUser) {
-			common.ApiErrorT(c, "Purchase limit for this plan has been reached")
-			return
-		}
+	snapshot, ok := validateSubscriptionPurchase(c, plan, req.WorkspaceId, "creem")
+	if !ok {
+		return
 	}
 
 	reference := "sub-creem-ref-" + randstr.String(6)
@@ -86,6 +80,7 @@ func SubscriptionRequestCreemPay(c *gin.Context) {
 
 	// create pending order first
 	order := &model.SubscriptionOrder{
+		WorkspaceId: req.WorkspaceId, WorkspacePlan: snapshot,
 		UserId:          userId,
 		PlanId:          plan.Id,
 		Money:           plan.PriceAmount,
@@ -120,6 +115,9 @@ func SubscriptionRequestCreemPay(c *gin.Context) {
 
 	checkoutUrl, err := genCreemLink(c.Request.Context(), referenceId, product, user.Email, user.Username)
 	if err != nil {
+		if order.WorkspaceId > 0 {
+			_ = model.ExpireSubscriptionOrder(order.TradeNo, model.PaymentProviderCreem)
+		}
 		logger.LogError(c.Request.Context(), common.LogText("Creem failed to create subscription payment link trade_no=%s product_id=%s error=%q", referenceId, product.ProductId, err.Error()))
 		paymentError(c, common.NewMessage("Failed to start payment"))
 		return

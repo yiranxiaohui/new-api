@@ -25,6 +25,7 @@ export type VerificationMethod =
   | 'oauth'
   | 'session'
 export type SecurityProofScope =
+  | 'workspace.manage'
   | 'withdrawal.create'
   | 'withdrawal.review'
   | 'withdrawal.configure'
@@ -55,6 +56,10 @@ export type SecurityProofScope =
 export type AdminUserManageAction = 'disable' | 'enable' | 'promote' | 'demote'
 
 export type VerificationOperation =
+  | {
+      scope: 'workspace.manage'
+      context: import('@/features/workspaces/types').Operation
+    }
   | {
       scope: 'withdrawal.create'
       context: {
@@ -109,6 +114,7 @@ export type VerificationOperation =
   | {
       scope: Exclude<
         SecurityProofScope,
+        | 'workspace.manage'
         | 'channel.key.read'
         | 'account.binding.bind'
         | 'account.binding.unbind'

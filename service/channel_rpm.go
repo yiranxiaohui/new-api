@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
@@ -67,12 +68,33 @@ func (w *channelRPMWindow) allow(channelID, limit int, consume bool) bool {
 	return allowed
 }
 
+var memoryWorkspaceRPM = channelRPMWindow{requests: make(map[int][]time.Time)}
+
+func AcquireWorkspaceRequest(c *gin.Context, m *model.WorkspaceMember) (func(), bool) {
+	allowed, release := acquireConcurrencySlot(fmt.Sprintf("workspace_concurrency:%d", m.Id), m.Concurrency)
+	if !allowed || m.Concurrency > 0 && release == nil {
+		return nil, false
+	}
+	ok, err := checkRollingRPM(c.Request.Context(), &memoryWorkspaceRPM, "workspace_rpm", m.Id, m.RPM, true)
+	if err != nil || !ok {
+		if release != nil {
+			release()
+		}
+		return nil, false
+	}
+	return release, true
+}
+
 func checkChannelRPM(ctx context.Context, channelID, limit int, consume bool) (bool, error) {
+	return checkRollingRPM(ctx, &memoryChannelRPM, "channel_rpm", channelID, limit, consume)
+}
+
+func checkRollingRPM(ctx context.Context, window *channelRPMWindow, namespace string, channelID, limit int, consume bool) (bool, error) {
 	if limit <= 0 {
 		return true, nil
 	}
 	if !common.RedisEnabled {
-		return memoryChannelRPM.allow(channelID, limit, consume), nil
+		return window.allow(channelID, limit, consume), nil
 	}
 	// The Redis clock keeps the sliding window consistent across gateway nodes.
 	// Redis failures must not fall back to an independent local counter.
@@ -82,7 +104,7 @@ func checkChannelRPM(ctx context.Context, channelID, limit int, consume bool) (b
 	if consume {
 		member = common.GetUUID()
 	}
-	allowed, err := channelRPMLimiter.Run(ctx, common.RDB, []string{fmt.Sprintf("channel_rpm:%d", channelID)}, limit, member).Int()
+	allowed, err := channelRPMLimiter.Run(ctx, common.RDB, []string{fmt.Sprintf("%s:%d", namespace, channelID)}, limit, member).Int()
 	return allowed == 1, err
 }
 

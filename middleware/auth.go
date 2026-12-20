@@ -485,7 +485,7 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 
 		// TokenAuthReadOnly must keep allowing other token states to query read-only
 		// data, such as token usage logs; only explicitly disabled tokens are denied.
-		if token.Status == common.TokenStatusDisabled {
+		if token.WorkspaceId != 0 || token.Status == common.TokenStatusDisabled {
 			common.ApiErrorStatus(c, http.StatusUnauthorized, errors.New(common.TranslateMessage(c, i18n.MsgTokenStatusUnavailable)))
 			c.Abort()
 			return
@@ -628,6 +628,30 @@ func TokenAuth() func(c *gin.Context) {
 			return
 		}
 
+		if token.WorkspaceId != 0 {
+			m, s, err := model.WorkspaceAccess(token.WorkspaceId, token.UserId)
+			// Legacy Midjourney refunds and dashboard billing readers are wallet-only.
+			route := c.FullPath()
+			personal := strings.Contains(route, "/dashboard/billing/") || strings.HasPrefix(route, "/mj/") || strings.HasPrefix(route, "/:mode/mj/")
+			if err != nil || !m.AllowsGroup(token.Group) || len(parts) != 1 || c.Query("key") != "" || personal {
+				abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgWorkspaceDenied), types.ErrorCodeAccessDenied)
+				return
+			}
+			release, ok := service.AcquireWorkspaceRequest(c, m)
+			if !ok {
+				abortWithOpenAiMessage(c, http.StatusTooManyRequests, i18n.T(c, i18n.MsgWorkspaceLimit))
+				return
+			}
+			if release != nil {
+				defer release()
+			}
+			// Only a workspace request inherits its plan's routing/price group.
+			scoped := *userCache
+			scoped.Group, scoped.Ratio, scoped.GroupRatios = s.UserGroup, nil, ""
+			userCache = &scoped
+			token.ModelLimitsEnabled, token.ModelLimits = m.Models != "", m.Models
+			common.SetContextKey(c, constant.ContextKeyWorkspaceId, token.WorkspaceId)
+		}
 		userCache.WriteContext(c)
 
 		userGroup := userCache.Group

@@ -115,3 +115,13 @@ channel.notify_scheduled_subject: "Channel \"{{.Name}}\" (#{{.Id}}) plugin notif
 
 rate_limit.channel_rpm_reached: "Channel request rate limit reached. Please retry later."
 rate_limit.channel_rpm_unavailable: "Channel rate limiter is temporarily unavailable. Please retry later."
+workspace.invitation: "Workspace invitation"
+workspace.invite_body: "<a href='{{.Link}}'>Sign in and accept this invitation within 24 hours</a>"
+workspace.denied: "Workspace access denied or subscription unavailable"
+workspace.limit: "Workspace or member limit reached"
+workspace.notice: "Workspace usage alert"
+workspace.notice_body: "Workspace #{{.ID}} has reached {{.Percent}}% of its {{.Period}} quota."
+workspace.subscription: "subscription"
+workspace.daily: "daily"
+workspace.weekly: "weekly"
+workspace.monthly: "monthly"

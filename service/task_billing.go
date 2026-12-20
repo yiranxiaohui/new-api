@@ -118,6 +118,15 @@ func taskIsSubscription(task *model.Task) bool {
 
 // taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还。
 func taskAdjustFunding(task *model.Task, delta int) error {
+	if task.PrivateData.WorkspaceId != 0 || task.PrivateData.BillingSource == BillingSourceWorkspace {
+		charge := model.WorkspaceCharge{WorkspaceId: task.PrivateData.WorkspaceId, UserId: task.UserId, RequestId: task.PrivateData.WorkspaceRequestId, TokenId: task.PrivateData.TokenId}
+		target := task.Quota + delta
+		action := model.WorkspaceSettle
+		if target == 0 {
+			action = model.WorkspaceRefund
+		}
+		return settleWorkspace(charge, target, action)
+	}
 	if taskIsSubscription(task) {
 		_, err := model.SettleUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
 		return err
@@ -131,7 +140,7 @@ func taskAdjustFunding(task *model.Task, delta int) error {
 // taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还。
 // 需要通过 resolveTokenKey 运行时获取 key（不从 PrivateData 中读取）。
 func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int) {
-	if task.PrivateData.TokenId <= 0 || delta == 0 {
+	if task.PrivateData.WorkspaceId != 0 || task.PrivateData.TokenId <= 0 || delta == 0 {
 		return
 	}
 	tokenKey := resolveTokenKey(ctx, task.PrivateData.TokenId, task.TaskID)

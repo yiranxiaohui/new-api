@@ -480,7 +480,7 @@ func streamTaskPluginProtocol(
 			}
 			continue
 		}
-		if loadErr != nil || !exists || task == nil {
+		if loadErr != nil || !exists || task == nil || task.PrivateData.WorkspaceId != common.GetContextKeyInt(c, constant.ContextKeyWorkspaceId) {
 			if errors.Is(observationContext.Err(), context.DeadlineExceeded) {
 				logger.LogDebug(c, "task_plugin subsystem=protocol event=observation_timeout generation=%d plugin=%q mode=stream last_status=%q", generation, pluginKey, taskPluginDebugStatus(lastStatus))
 				writeTaskPluginProtocolTimeout(c, machine, lastStatus)
@@ -709,7 +709,7 @@ func waitTaskPluginProtocol(
 				tickNumber,
 				loadElapsed.Milliseconds(),
 			)
-		} else if err != nil || !exists || task == nil {
+		} else if err != nil || !exists || task == nil || task.PrivateData.WorkspaceId != common.GetContextKeyInt(c, constant.ContextKeyWorkspaceId) {
 			if errors.Is(observationContext.Err(), context.DeadlineExceeded) {
 				logger.LogDebug(c, "task_plugin subsystem=protocol event=observation_timeout generation=%d plugin=%q mode=nonstream last_status=%q", generation, pluginKey, taskPluginDebugStatus(lastStatus))
 				writeTaskPluginProtocolTimeoutResponse(c, machine, lastStatus)
@@ -965,7 +965,7 @@ func retrieveTaskPluginResponse(c *gin.Context, deps pluginProtocolBridgeDeps) {
 		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
 		return
 	}
-	if !exists || task == nil {
+	if !exists || task == nil || task.PrivateData.WorkspaceId != common.GetContextKeyInt(c, constant.ContextKeyWorkspaceId) {
 		writeTaskPluginResponseNotFound(c, responseID, "missing")
 		return
 	}

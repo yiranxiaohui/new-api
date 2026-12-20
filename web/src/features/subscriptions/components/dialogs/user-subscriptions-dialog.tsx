@@ -258,10 +258,12 @@ export function UserSubscriptionsDialog(props: Props) {
           <div className={sideDrawerFormClassName()}>
             <div className='flex gap-2'>
               <Combobox
-                options={plans.map((p) => ({
-                  value: String(p.plan.id),
-                  label: `${p.plan.title} ($${Number(p.plan.price_amount || 0).toFixed(2)})`,
-                }))}
+                options={plans
+                  .filter((p) => !p.plan.workspace_seats)
+                  .map((p) => ({
+                    value: String(p.plan.id),
+                    label: `${p.plan.title} ($${Number(p.plan.price_amount || 0).toFixed(2)})`,
+                  }))}
                 value={selectedPlanId}
                 onValueChange={(v) => v !== null && setSelectedPlanId(v)}
                 className='flex-1'

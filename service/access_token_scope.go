@@ -239,6 +239,7 @@ var accessTokenVerificationScopes = map[string]string{
 	VerificationScopeAccessTokenUpdate:     "",
 	VerificationScopeAccessTokenRevoke:     "",
 	VerificationScopeLogin:                 "",
+	VerificationScopeWorkspace:             "",
 	VerificationScopeWithdrawalCreate:      "",
 	VerificationScopeWithdrawalReview:      "",
 	VerificationScopeWithdrawalConfigure:   "",

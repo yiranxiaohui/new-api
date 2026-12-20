@@ -198,6 +198,14 @@ func SetApiRouter(router *gin.Engine) {
 			}
 		}
 
+		workspaces := apiRouter.Group("/workspaces", middleware.UserAuth(), middleware.DisableCache())
+		workspaces.GET("", controller.ListWorkspaces)
+		workspaces.GET("/:id", controller.WorkspaceDetails)
+		workspaces.GET("/:id/usage", controller.WorkspaceHistory)
+		workspaces.POST("", middleware.UserCriticalRateLimit("workspaces"), controller.CreateWorkspace)
+		workspaces.POST("/accept", middleware.UserCriticalRateLimit("workspaces"), controller.AcceptWorkspaceInvite)
+		workspaces.POST("/manage", middleware.UserCriticalRateLimit("workspaces"), controller.ManageWorkspace)
+
 		// Subscription billing (plans, purchase, admin management)
 		subscriptionRoute := apiRouter.Group("/subscription")
 		subscriptionRoute.Use(middleware.UserAuth())

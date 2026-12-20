@@ -40,6 +40,7 @@ export const subscriptionPlanSchema = z.object({
   sort_order: z.number(),
   allow_balance_pay: z.boolean().optional().default(true),
   allow_wallet_overflow: z.boolean().optional().default(true),
+  workspace_seats: z.number().optional(),
   max_purchase_per_user: z.number(),
   total_amount: z.number(),
   upgrade_group: z.string().optional(),
@@ -93,6 +94,7 @@ export interface PlanPayload {
 }
 
 export interface SubscriptionPayRequest {
+  workspace_id?: number
   plan_id: number
   payment_method?: string
 }

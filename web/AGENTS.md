@@ -135,6 +135,8 @@
 - 使用 React Hook Form + Zod：在功能模块的 `lib/` 下定义 schema，并用 `z.infer` 导出表单类型；`useForm` 配合 `@hookform/resolvers/zod` 做校验。
 - 提交逻辑放在 `onSubmit`，展示加载与错误状态；成功后视场景重置表单或关闭弹窗。服务端校验错误映射到对应字段并展示（字段级错误展示方式见 [3.9 错误处理](#39-错误处理)）。
 
+工作空间页面使用 `/workspaces?space=<id>`，个人页面继续使用原有路由。空间数据的查询键必须同时包含当前账号和空间 ID。权限与额度由服务端校验。邀请凭据只从 `/join-workspace` 的 URL 片段读取，不得写入登录重定向参数、日志或持久化存储。敏感操作沿用 `workspace.manage` 一次性验证，验证上下文必须与最终请求一致。
+
 ### 3.8 路由
 
 - 使用 TanStack Router，路由文件位于 `src/routes/`，通过 `createFileRoute` 定义；搜索参数用 Zod schema + `validateSearch` 校验。

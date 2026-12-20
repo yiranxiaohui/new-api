@@ -82,6 +82,7 @@ type TokenCountMeta struct {
 }
 
 type RelayInfo struct {
+	WorkspaceId       int
 	TokenId           int
 	TokenKey          string
 	TokenGroup        string
@@ -652,6 +653,7 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 
 		OriginModelName: originModelName,
 
+		WorkspaceId:    common.GetContextKeyInt(c, constant.ContextKeyWorkspaceId),
 		TokenId:        common.GetContextKeyInt(c, constant.ContextKeyTokenId),
 		TokenKey:       common.GetContextKeyString(c, constant.ContextKeyTokenKey),
 		TokenUnlimited: common.GetContextKeyBool(c, constant.ContextKeyTokenUnlimited),

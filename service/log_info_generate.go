@@ -201,7 +201,9 @@ func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other *model.LogOther) 
 	if relayInfo == nil || other == nil {
 		return
 	}
-	// billing_source: "wallet" or "subscription"
+	if relayInfo.WorkspaceId != 0 {
+		other.SetPublic("workspace_id", relayInfo.WorkspaceId)
+	}
 	if relayInfo.BillingSource != "" {
 		other.SetPublic("billing_source", relayInfo.BillingSource)
 	}

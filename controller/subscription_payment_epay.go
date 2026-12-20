@@ -18,6 +18,7 @@ import (
 )
 
 type SubscriptionEpayPayRequest struct {
+	WorkspaceId   int    `json:"workspace_id"`
 	PlanId        int    `json:"plan_id"`
 	PaymentMethod string `json:"payment_method"`
 }
@@ -52,16 +53,9 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	}
 
 	userId := c.GetInt("id")
-	if plan.MaxPurchasePerUser > 0 {
-		count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if count >= int64(plan.MaxPurchasePerUser) {
-			common.ApiErrorT(c, "Purchase limit for this plan has been reached")
-			return
-		}
+	snapshot, ok := validateSubscriptionPurchase(c, plan, req.WorkspaceId, "epay/"+req.PaymentMethod)
+	if !ok {
+		return
 	}
 
 	callBackAddress := service.GetCallbackAddress()
@@ -86,6 +80,7 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	}
 
 	order := &model.SubscriptionOrder{
+		WorkspaceId: req.WorkspaceId, WorkspacePlan: snapshot,
 		UserId:          userId,
 		PlanId:          plan.Id,
 		Money:           plan.PriceAmount,

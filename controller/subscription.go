@@ -24,7 +24,8 @@ type BillingPreferenceRequest struct {
 }
 
 type SubscriptionBalancePayRequest struct {
-	PlanId int `json:"plan_id"`
+	WorkspaceId int `json:"workspace_id"`
+	PlanId      int `json:"plan_id"`
 }
 
 // ---- User APIs ----
@@ -36,7 +37,7 @@ func GetSubscriptionPlans(c *gin.Context) {
 	}
 
 	var plans []model.SubscriptionPlan
-	if err := model.DB.Where("enabled = ?", true).Order("sort_order desc, id desc").Find(&plans).Error; err != nil {
+	if err := model.DB.Where("enabled = ? AND (workspace_seats > 0) = ?", true, c.Query("workspace") == "true").Order("sort_order desc, id desc").Find(&plans).Error; err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -109,7 +110,19 @@ func SubscriptionRequestBalancePay(c *gin.Context) {
 		return
 	}
 
-	if err := model.PurchaseSubscriptionWithBalance(userId, req.PlanId); err != nil {
+	var price float64
+	if req.WorkspaceId != 0 {
+		p, err := model.GetSubscriptionPlanById(req.PlanId)
+		if err != nil || p.WorkspaceSeats <= 0 {
+			common.ApiError(c, model.ErrWorkspaceAccess)
+			return
+		}
+		if !workspacePaymentProof(c, req.WorkspaceId, p, "balance") {
+			return
+		}
+		price = p.PriceAmount
+	}
+	if err := model.PurchaseSubscriptionFor(userId, req.PlanId, req.WorkspaceId, price); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -194,6 +207,14 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorMsg(c, "使用时间段配置无效: "+err.Error())
 		return
 	}
+	if req.Plan.WorkspaceSeats < 0 || req.Plan.WorkspaceSeats > 10000 || (req.Plan.WorkspaceSeats > 0 && req.Plan.TotalAmount > common.MaxWalletQuota) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if req.Plan.WorkspaceSeats > 0 {
+		req.Plan.AllowWalletOverflow = common.GetPointer(false)
+		req.Plan.DowngradeGroup = ""
+	}
 	if req.Plan.MaxPurchasePerUser < 0 {
 		common.ApiErrorT(c, "Purchase limit cannot be negative")
 		return
@@ -272,6 +293,14 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorMsg(c, "使用时间段配置无效: "+err.Error())
 		return
 	}
+	if req.Plan.WorkspaceSeats < 0 || req.Plan.WorkspaceSeats > 10000 || (req.Plan.WorkspaceSeats > 0 && req.Plan.TotalAmount > common.MaxWalletQuota) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if req.Plan.WorkspaceSeats > 0 {
+		req.Plan.AllowWalletOverflow = common.GetPointer(false)
+		req.Plan.DowngradeGroup = ""
+	}
 	if req.Plan.MaxPurchasePerUser < 0 {
 		common.ApiErrorT(c, "Purchase limit cannot be negative")
 		return
@@ -315,6 +344,7 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 			"stripe_price_id":            req.Plan.StripePriceId,
 			"creem_product_id":           req.Plan.CreemProductId,
 			"waffo_pancake_product_id":   req.Plan.WaffoPancakeProductId,
+			"workspace_seats":            req.Plan.WorkspaceSeats,
 			"max_purchase_per_user":      req.Plan.MaxPurchasePerUser,
 			"total_amount":               req.Plan.TotalAmount,
 			"upgrade_group":              req.Plan.UpgradeGroup,
@@ -363,6 +393,12 @@ func AdminDeleteSubscriptionPlan(c *gin.Context) {
 		Count(&activeCount).Error; err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	if activeCount == 0 {
+		if err := model.DB.Model(&model.WorkspaceSubscription{}).Where("plan_id = ? AND end_time > ?", id, now).Count(&activeCount).Error; err != nil {
+			common.ApiError(c, err)
+			return
+		}
 	}
 	if activeCount > 0 {
 		common.ApiErrorMsg(c, fmt.Sprintf("还有 %d 个活跃订阅,不能删除", activeCount))

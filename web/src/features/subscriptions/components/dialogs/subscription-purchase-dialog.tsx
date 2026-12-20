@@ -48,6 +48,11 @@ interface PaymentMethod {
 }
 
 interface Props {
+  workspace?: {
+    id: number
+    name: string
+    authorize: (method: string, plan: number) => Promise<string | undefined>
+  }
   open: boolean
   onOpenChange: (open: boolean) => void
   plan: PlanRecord | null
@@ -106,9 +111,15 @@ export function SubscriptionPurchaseDialog(props: Props) {
   const handlePayStripe = async () => {
     setPaying(true)
     try {
-      const res = await paySubscriptionStripe({ plan_id: plan.id })
+      const proof = await props.workspace?.authorize('stripe', plan.id)
+      if (props.workspace && !proof) return
+      const res = await paySubscriptionStripe(
+        { plan_id: plan.id, workspace_id: props.workspace?.id },
+        proof
+      )
       if (res.message === 'success' && res.data?.pay_link) {
-        window.open(res.data.pay_link, '_blank')
+        if (props.workspace) window.location.assign(res.data.pay_link)
+        else window.open(res.data.pay_link, '_blank')
         toast.success(t('Payment page opened'))
         props.onOpenChange(false)
       } else {
@@ -124,9 +135,15 @@ export function SubscriptionPurchaseDialog(props: Props) {
   const handlePayCreem = async () => {
     setPaying(true)
     try {
-      const res = await paySubscriptionCreem({ plan_id: plan.id })
+      const proof = await props.workspace?.authorize('creem', plan.id)
+      if (props.workspace && !proof) return
+      const res = await paySubscriptionCreem(
+        { plan_id: plan.id, workspace_id: props.workspace?.id },
+        proof
+      )
       if (res.message === 'success' && res.data?.checkout_url) {
-        window.open(res.data.checkout_url, '_blank')
+        if (props.workspace) window.location.assign(res.data.checkout_url)
+        else window.open(res.data.checkout_url, '_blank')
         toast.success(t('Payment page opened'))
         props.onOpenChange(false)
       } else {
@@ -144,7 +161,12 @@ export function SubscriptionPurchaseDialog(props: Props) {
   const handlePayWaffoPancake = async () => {
     setPaying(true)
     try {
-      const res = await paySubscriptionWaffoPancake({ plan_id: plan.id })
+      const proof = await props.workspace?.authorize('waffo_pancake', plan.id)
+      if (props.workspace && !proof) return
+      const res = await paySubscriptionWaffoPancake(
+        { plan_id: plan.id, workspace_id: props.workspace?.id },
+        proof
+      )
       if (res.message === 'success' && res.data?.checkout_url) {
         toast.success(t('Redirecting to payment page...'))
         window.location.href = res.data.checkout_url
@@ -169,15 +191,24 @@ export function SubscriptionPurchaseDialog(props: Props) {
     }
     setPaying(true)
     try {
-      const res = await paySubscriptionEpay({
-        plan_id: plan.id,
-        payment_method: selectedEpayMethod,
-      })
+      const proof = await props.workspace?.authorize(
+        `epay/${selectedEpayMethod}`,
+        plan.id
+      )
+      if (props.workspace && !proof) return
+      const res = await paySubscriptionEpay(
+        {
+          plan_id: plan.id,
+          workspace_id: props.workspace?.id,
+          payment_method: selectedEpayMethod,
+        },
+        proof
+      )
       if (res.message === 'success' && res.url) {
         const form = document.createElement('form')
         form.action = res.url
         form.method = 'POST'
-        if (!isSafari) {
+        if (!isSafari && !props.workspace) {
           form.target = '_blank'
         }
         Object.entries(res.data || {}).forEach(([key, value]) => {
@@ -209,7 +240,12 @@ export function SubscriptionPurchaseDialog(props: Props) {
     }
     setPaying(true)
     try {
-      const res = await paySubscriptionBalance({ plan_id: plan.id })
+      const proof = await props.workspace?.authorize('balance', plan.id)
+      if (props.workspace && !proof) return
+      const res = await paySubscriptionBalance(
+        { plan_id: plan.id, workspace_id: props.workspace?.id },
+        proof
+      )
       if (res.success) {
         toast.success(t('Subscription purchased successfully'))
         void props.onPurchaseSuccess?.()
@@ -240,6 +276,16 @@ export function SubscriptionPurchaseDialog(props: Props) {
       bodyClassName='space-y-4'
     >
       <div className='space-y-3 sm:space-y-4'>
+        {props.workspace && (
+          <Alert>
+            <AlertDescription>
+              {t('Workspace')} · {props.workspace.name} —{' '}
+              {t(
+                'The payer covers the purchase. Usage only draws from the workspace.'
+              )}
+            </AlertDescription>
+          </Alert>
+        )}
         <div className='bg-muted/50 space-y-2.5 rounded-lg border p-3 sm:space-y-3 sm:p-4'>
           <div className='flex justify-between'>
             <span className='text-muted-foreground text-sm'>

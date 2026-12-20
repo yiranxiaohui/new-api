@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -111,9 +112,11 @@ func (m Properties) Value() (driver.Value, error) {
 }
 
 type TaskPrivateData struct {
-	Key            string `json:"key,omitempty"`
-	UpstreamTaskID string `json:"upstream_task_id,omitempty"` // 上游真实 task ID
-	ResultURL      string `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
+	WorkspaceId        int    `json:"workspace_id,omitempty"`
+	WorkspaceRequestId string `json:"workspace_request_id,omitempty"`
+	Key                string `json:"key,omitempty"`
+	UpstreamTaskID     string `json:"upstream_task_id,omitempty"` // 上游真实 task ID
+	ResultURL          string `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
 	// Execution records safe, immutable request provenance. It lives next to
 	// other private task state so public task DTOs cannot expose it by accident.
 	Execution *TaskExecutionSnapshot `json:"execution,omitempty"`
@@ -243,7 +246,7 @@ func (p TaskPrivateData) Value() (driver.Value, error) {
 		p.ResultURL = ""
 	}
 	if p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
-		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
+		p.WorkspaceId == 0 && p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		!p.ResponsesBackground && len(p.PluginState) == 0 && p.PollFailures == 0 &&
 		!p.ResultDiscarded && p.RequestPlugins == nil {
@@ -495,7 +498,17 @@ func GetByTaskId(userId int, taskId string) (*Task, bool, error) {
 	return task, exist, err
 }
 
-func GetByTaskIdsForPlatforms(userID int, platforms []constant.TaskPlatform, taskIDs []string) ([]*Task, error) {
+// GetTaskInWorkspace applies the same boundary to direct reads, artifacts,
+// and references to a previous task. ID zero denotes a personal API key.
+func GetTaskInWorkspace(uid, workspaceID int, taskID string) (*Task, bool, error) {
+	task, found, err := GetByTaskId(uid, taskID)
+	if err != nil || !found || task.PrivateData.WorkspaceId != workspaceID {
+		return nil, false, err
+	}
+	return task, true, nil
+}
+
+func GetByTaskIdsForPlatforms(userID, workspaceID int, platforms []constant.TaskPlatform, taskIDs []string) ([]*Task, error) {
 	if len(platforms) == 0 || len(taskIDs) == 0 {
 		return nil, nil
 	}
@@ -506,7 +519,7 @@ func GetByTaskIdsForPlatforms(userID int, platforms []constant.TaskPlatform, tas
 	if err != nil {
 		return nil, err
 	}
-	return tasks, nil
+	return slices.DeleteFunc(tasks, func(t *Task) bool { return t.PrivateData.WorkspaceId != workspaceID }), nil
 }
 
 // GetTaskForProtocolObservation reloads one public task through the ownership

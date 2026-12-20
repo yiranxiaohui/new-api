@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -46,6 +47,20 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota int, relayInfo *relaycom
 			}
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 		}
+		return nil
+	}
+	if relayInfo.WorkspaceId != 0 {
+		s := &workspaceBilling{charge: workspaceCharge(relayInfo), reserved: -1, lang: i18n.StatedLang(c)}
+		if err := s.Reserve(preConsumedQuota); err != nil {
+			var apiErr *types.NewAPIError
+			if errors.As(err, &apiErr) {
+				return apiErr
+			}
+			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+		}
+		relayInfo.Billing = s
+		relayInfo.BillingSource = BillingSourceWorkspace
+		relayInfo.FinalPreConsumedQuota = preConsumedQuota
 		return nil
 	}
 	session, apiErr := NewBillingSession(c, relayInfo, preConsumedQuota)
@@ -91,6 +106,9 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 
 		// 发送额度通知（订阅计费使用订阅剩余额度）
 		if actualQuota != 0 {
+			if relayInfo.WorkspaceId != 0 {
+				return nil
+			}
 			if relayInfo.BillingSource == BillingSourceSubscription {
 				checkAndSendSubscriptionQuotaNotify(relayInfo)
 			} else {

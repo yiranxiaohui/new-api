@@ -91,15 +91,6 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 	if relayInfo.UsePrice {
 		return 0, nil
 	}
-	userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
-	if err != nil {
-		return 0, err
-	}
-
-	token, err := model.GetTokenByKey(strings.TrimPrefix(relayInfo.TokenKey, "sk-"), false)
-	if err != nil {
-		return 0, err
-	}
 
 	modelName := relayInfo.OriginModelName
 	textInputTokens := usage.InputTokenDetails.TextTokens
@@ -133,6 +124,32 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 	quota, clamp := calculateAudioQuota(quotaInfo)
 	noteQuotaClamp(relayInfo, clamp)
 
+	if relayInfo.WorkspaceId > 0 {
+		if relayInfo.Billing == nil {
+			if apiErr := PreConsumeBilling(ctx, 0, relayInfo); apiErr != nil {
+				return 0, apiErr
+			}
+		}
+		s, ok := relayInfo.Billing.(*workspaceBilling)
+		if !ok {
+			return 0, model.ErrWorkspaceAccess
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := s.reserve(s.realtime + quota); err != nil {
+			return 0, err
+		}
+		s.realtime += quota
+		return quota, nil
+	}
+	userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
+	if err != nil {
+		return 0, err
+	}
+	token, err := model.GetTokenByKey(strings.TrimPrefix(relayInfo.TokenKey, "sk-"), false)
+	if err != nil {
+		return 0, err
+	}
 	if userQuota < quota {
 		return 0, fmt.Errorf("user quota is not enough, user quota: %s, need quota: %s", logger.FormatQuota(userQuota), logger.FormatQuota(quota))
 	}
@@ -432,6 +449,15 @@ func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQu
 
 func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int, sendEmail bool) (result postConsumeQuotaResult, err error) {
 
+	if relayInfo != nil && relayInfo.WorkspaceId != 0 {
+		charge := workspaceCharge(relayInfo)
+		charge.RequestId += "/extra"
+		if _, err := model.AdjustWorkspaceCharge(charge, int64(quota), model.WorkspaceReserve); err != nil {
+			return result, err
+		}
+		err := settleWorkspace(charge, quota, model.WorkspaceSettle)
+		return postConsumeQuotaResult{FundingApplied: err == nil}, err
+	}
 	// 1) Consume from wallet quota OR subscription item
 	if relayInfo != nil && relayInfo.BillingSource == BillingSourceSubscription {
 		if relayInfo.SubscriptionId == 0 {

@@ -24,7 +24,7 @@ import { BadgeCell } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
 import { TableId } from '@/components/table-id'
-import { formatQuota } from '@/lib/format'
+import { formatNumber, formatQuota } from '@/lib/format'
 
 import { formatDuration, formatResetPeriod, formatUsageWindow } from '../lib'
 import type { PlanRecord } from '../types'
@@ -53,6 +53,11 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
           return (
             <div className='max-w-full min-w-0'>
               <div className='truncate font-medium'>{plan.title}</div>
+              {!!plan.workspace_seats && (
+                <div className='text-muted-foreground text-xs'>
+                  {t('Workspace seats')} · {formatNumber(plan.workspace_seats)}
+                </div>
+              )}
               {plan.subtitle && (
                 <div className='text-muted-foreground truncate text-xs'>
                   {plan.subtitle}

@@ -159,7 +159,8 @@ func PurgeSubscriptionPlanCache() error {
 
 // Subscription plan
 type SubscriptionPlan struct {
-	Id int `json:"id"`
+	WorkspaceSeats int `json:"workspace_seats" gorm:"not null;default:0"`
+	Id             int `json:"id"`
 
 	Title    string `json:"title" gorm:"type:varchar(128);not null"`
 	Subtitle string `json:"subtitle" gorm:"type:varchar(255);default:''"`
@@ -307,10 +308,12 @@ func parseSubscriptionUsageWindowMinute(value string) (int, error) {
 
 // Subscription order (payment -> webhook -> create UserSubscription)
 type SubscriptionOrder struct {
-	Id     int     `json:"id"`
-	UserId int     `json:"user_id" gorm:"index"`
-	PlanId int     `json:"plan_id" gorm:"index"`
-	Money  float64 `json:"money"`
+	WorkspaceId   int     `json:"workspace_id,omitempty" gorm:"not null;default:0;index"`
+	WorkspacePlan string  `json:"-" gorm:"type:text"`
+	Id            int     `json:"id"`
+	UserId        int     `json:"user_id" gorm:"index"`
+	PlanId        int     `json:"plan_id" gorm:"index"`
+	Money         float64 `json:"money"`
 
 	TradeNo         string `json:"trade_no" gorm:"unique;type:varchar(255);index"`
 	PaymentMethod   string `json:"payment_method" gorm:"type:varchar(50)"`
@@ -325,6 +328,21 @@ type SubscriptionOrder struct {
 func (o *SubscriptionOrder) Insert() error {
 	if o.CreateTime == 0 {
 		o.CreateTime = common.GetTimestamp()
+	}
+	if o.WorkspaceId != 0 {
+		return DB.Transaction(func(tx *gorm.DB) error {
+			if _, err := lockWorkspace(tx, o.WorkspaceId); err != nil {
+				return err
+			}
+			var p SubscriptionPlan
+			if err := common.UnmarshalJsonStr(o.WorkspacePlan, &p); err != nil || p.Id != o.PlanId {
+				return ErrWorkspaceAccess
+			}
+			if err := CheckWorkspacePurchase(tx, o.WorkspaceId, o.UserId, &p); err != nil {
+				return err
+			}
+			return tx.Create(o).Error
+		})
 	}
 	return DB.Create(o).Error
 }
@@ -580,7 +598,7 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 	if tx == nil {
 		return nil, errors.New("tx is nil")
 	}
-	if plan == nil || plan.Id == 0 {
+	if plan == nil || plan.Id == 0 || plan.WorkspaceSeats != 0 {
 		return nil, errors.New("invalid plan")
 	}
 	if userId <= 0 {
@@ -688,9 +706,18 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		if order.Status != common.TopUpStatusPending {
 			return ErrSubscriptionOrderStatusInvalid
 		}
-		plan, err := GetSubscriptionPlanById(order.PlanId)
-		if err != nil {
-			return err
+		var plan *SubscriptionPlan
+		if order.WorkspaceId != 0 {
+			plan = &SubscriptionPlan{}
+			if err := common.UnmarshalJsonStr(order.WorkspacePlan, plan); err != nil || plan.Id != order.PlanId {
+				return ErrWorkspaceAccess
+			}
+		} else {
+			var err error
+			plan, err = getSubscriptionPlanByIdTx(tx, order.PlanId)
+			if err != nil {
+				return err
+			}
 		}
 		if !plan.Enabled {
 			// still allow completion for already purchased orders
@@ -701,11 +728,11 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		if err := lockForUpdate(tx).Select("id").Where("id = ?", order.UserId).First(&userRow).Error; err != nil {
 			return err
 		}
-		subscription, err := CreateUserSubscriptionFromPlanTx(tx, order.UserId, plan, "order")
+		subscription, err := fulfillSubscription(tx, order.UserId, order.WorkspaceId, plan, "order")
 		if err != nil {
 			return err
 		}
-		if subscription.PrevUserGroup != "" {
+		if subscription != nil && subscription.PrevUserGroup != "" {
 			upgradeGroup = strings.TrimSpace(subscription.UpgradeGroup)
 		}
 		if err := upsertSubscriptionTopUpTx(tx, &order); err != nil {
@@ -852,6 +879,10 @@ func calcSubscriptionBalanceQuota(priceAmount float64) (int, error) {
 
 // PurchaseSubscriptionWithBalance creates a subscription by deducting the user's wallet quota.
 func PurchaseSubscriptionWithBalance(userId int, planId int) error {
+	return PurchaseSubscriptionFor(userId, planId, 0, 0)
+}
+
+func PurchaseSubscriptionFor(userId, planId, workspaceId int, expectedPrice float64) error {
 	if userId <= 0 || planId <= 0 {
 		return errors.New("invalid userId or planId")
 	}
@@ -861,9 +892,23 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 	var chargedQuota int
 	var upgradeGroup string
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		plan, err := getSubscriptionPlanByIdTx(tx, planId)
-		if err != nil {
-			return err
+		var plan *SubscriptionPlan
+		if workspaceId != 0 {
+			// Read the current price under lock. A verified checkout may not
+			// silently debit a different amount if the operator edits the plan.
+			plan = &SubscriptionPlan{}
+			if err := lockForUpdate(tx).First(plan, planId).Error; err != nil {
+				return err
+			}
+			if plan.PriceAmount != expectedPrice {
+				return common.NewMessage("Invalid parameters")
+			}
+		} else {
+			var err error
+			plan, err = getSubscriptionPlanByIdTx(tx, planId)
+			if err != nil {
+				return err
+			}
 		}
 		if !plan.Enabled {
 			return common.NewMessage("Subscription plan is not enabled")
@@ -894,7 +939,7 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 			}
 		}
 
-		subscription, err := CreateUserSubscriptionFromPlanTx(tx, userId, plan, PaymentMethodBalance)
+		subscription, err := fulfillSubscription(tx, userId, workspaceId, plan, PaymentMethodBalance)
 		if err != nil {
 			return err
 		}
@@ -902,6 +947,7 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 		now := common.GetTimestamp()
 		tradeNo := fmt.Sprintf("SUBBALUSR%dNO%s%d", userId, common.GetRandomString(6), time.Now().UnixNano())
 		order := &SubscriptionOrder{
+			WorkspaceId:     workspaceId,
 			UserId:          userId,
 			PlanId:          plan.Id,
 			Money:           plan.PriceAmount,
@@ -920,7 +966,7 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 		logPlanTitle = plan.Title
 		logMoney = plan.PriceAmount
 		chargedQuota = requiredQuota
-		if subscription.PrevUserGroup != "" {
+		if subscription != nil && subscription.PrevUserGroup != "" {
 			upgradeGroup = strings.TrimSpace(subscription.UpgradeGroup)
 		}
 		return nil

@@ -140,30 +140,50 @@ export async function resetPlanSubscriptions(
 // ============================================================================
 
 export async function paySubscriptionStripe(
-  data: SubscriptionPayRequest
+  data: SubscriptionPayRequest,
+  proof?: string
 ): Promise<SubscriptionPayResponse> {
-  const res = await api.post('/api/subscription/stripe/pay', data)
+  const res = await api.post(
+    '/api/subscription/stripe/pay',
+    data,
+    proof ? { headers: { 'X-Security-Proof': proof } } : undefined
+  )
   return res.data
 }
 
 export async function paySubscriptionCreem(
-  data: SubscriptionPayRequest
+  data: SubscriptionPayRequest,
+  proof?: string
 ): Promise<SubscriptionPayResponse> {
-  const res = await api.post('/api/subscription/creem/pay', data)
+  const res = await api.post(
+    '/api/subscription/creem/pay',
+    data,
+    proof ? { headers: { 'X-Security-Proof': proof } } : undefined
+  )
   return res.data
 }
 
 export async function paySubscriptionWaffoPancake(
-  data: SubscriptionPayRequest
+  data: SubscriptionPayRequest,
+  proof?: string
 ): Promise<SubscriptionPayResponse> {
-  const res = await api.post('/api/subscription/waffo-pancake/pay', data)
+  const res = await api.post(
+    '/api/subscription/waffo-pancake/pay',
+    data,
+    proof ? { headers: { 'X-Security-Proof': proof } } : undefined
+  )
   return res.data
 }
 
 export async function paySubscriptionBalance(
-  data: SubscriptionPayRequest
+  data: SubscriptionPayRequest,
+  proof?: string
 ): Promise<SubscriptionPayResponse> {
-  const res = await api.post('/api/subscription/balance/pay', data)
+  const res = await api.post(
+    '/api/subscription/balance/pay',
+    data,
+    proof ? { headers: { 'X-Security-Proof': proof } } : undefined
+  )
   return res.data
 }
 
@@ -204,9 +224,14 @@ export async function listWaffoPancakeSubscriptionProductOptions(): Promise<
 }
 
 export async function paySubscriptionEpay(
-  data: SubscriptionPayRequest & { payment_method: string }
+  data: SubscriptionPayRequest & { payment_method: string },
+  proof?: string
 ): Promise<SubscriptionPayResponse & { url?: string }> {
-  const res = await api.post('/api/subscription/epay/pay', data)
+  const res = await api.post(
+    '/api/subscription/epay/pay',
+    data,
+    proof ? { headers: { 'X-Security-Proof': proof } } : undefined
+  )
   return {
     ...res.data,
     url: res.data.url || (res as unknown as { url?: string }).url,
@@ -231,8 +256,14 @@ export async function getSelfSubscriptionFull(): Promise<
   return res.data
 }
 
-export async function getPublicPlans(): Promise<ApiResponse<PlanRecord[]>> {
-  const res = await api.get('/api/subscription/plans')
+export async function getPublicPlans(
+  workspace = false
+): Promise<ApiResponse<PlanRecord[]>> {
+  const res = await api.get(
+    workspace
+      ? '/api/subscription/plans?workspace=true'
+      : '/api/subscription/plans'
+  )
   return res.data
 }
 
