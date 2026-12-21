@@ -21,6 +21,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { CopyButton } from '@/components/copy-button'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
@@ -28,8 +29,9 @@ import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { formatLogQuota, formatTimestamp } from '@/lib/format'
+import { handleServerError } from '@/lib/handle-server-error'
 
-import { getHistory } from './api'
+import { getHistory, getWorkspaceKey } from './api'
 import type { Manage, WorkspaceData } from './types'
 
 export function WorkspaceKeys(props: {
@@ -111,6 +113,20 @@ export function WorkspaceKeys(props: {
           >
             {t('Revoke')}
           </Button>
+          <CopyButton
+            value=''
+            resolveValue={async () => {
+              try {
+                return (await getWorkspaceKey(w.id, k.id)).key
+              } catch (error) {
+                handleServerError(error, t('Copy failed'))
+                return null
+              }
+            }}
+            tooltip={t('Copy API key')}
+            aria-label={`${t('Copy API key')}: ${k.name}`}
+            disabled={props.busy}
+          />
         </div>
       ))}
       <ConfirmDialog

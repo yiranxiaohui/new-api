@@ -75,6 +75,15 @@ export function getHistory(id: number, before: number) {
     })
   )
 }
+export function getWorkspaceKey(workspaceId: number, keyId: number) {
+  return authResult<{ key: string }>(
+    api.post(
+      `${base}/${workspaceId}/keys/${keyId}/key`,
+      {},
+      authRequestOptions
+    )
+  )
+}
 export function manageWorkspace(op: Operation, proof?: string) {
   return authResult<WorkspaceResult>(
     api.post(`${base}/manage`, op, {

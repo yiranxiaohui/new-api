@@ -375,7 +375,7 @@ function Space({
           if (!open) setSecret(null)
         }}
         title={secret?.label}
-        description={t('Copy now. This value is only shown once.')}
+        description={t('Copy this API key whenever you need it.')}
       >
         {secret && (
           <div className='flex items-center gap-2'>
