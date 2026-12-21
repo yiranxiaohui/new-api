@@ -28,6 +28,8 @@ var (
 )
 
 type Workspace struct {
+	// Only site administrators may inspect or change these billing overrides.
+	GroupRatios       string `json:"-" gorm:"type:text"`
 	WalletQuota       int64  `json:"wallet_quota" gorm:"not null;default:0"`
 	WalletReserved    int64  `json:"wallet_reserved" gorm:"not null;default:0"`
 	BillingPreference string `json:"billing_preference" gorm:"size:32;not null;default:subscription_first"`
@@ -133,9 +135,13 @@ func workspaceMember(tx *gorm.DB, id, uid int) (*WorkspaceMember, error) {
 	return &m, nil
 }
 
+func validWorkspaceName(name string) bool {
+	return name != "" && len([]rune(name)) <= 80 && !strings.ContainsRune(name, '\x00')
+}
+
 func CreateWorkspace(uid int, name string) (*Workspace, error) {
 	name = strings.TrimSpace(name)
-	if uid <= 0 || len(name) == 0 || len([]rune(name)) > 80 {
+	if uid <= 0 || !validWorkspaceName(name) {
 		return nil, common.NewMessage("Invalid parameters")
 	}
 	w := &Workspace{Name: name, OwnerId: uid}
@@ -281,6 +287,8 @@ func AcceptWorkspaceInvite(uid int, secret string) (int, error) {
 
 // WorkspaceMutation is also the canonical context of single-use security proofs.
 type WorkspaceMutation struct {
+	GroupRatios *string          `json:"group_ratios,omitempty"`
+	Revision    string           `json:"revision,omitempty"`
 	Price       float64          `json:"price,omitempty"`
 	Group       string           `json:"group,omitempty"`
 	WorkspaceId int              `json:"workspace_id"`
@@ -422,27 +430,33 @@ func RevokeWorkspaceKey(id, uid, tid int) error {
 	return DB.Where("workspace_id = ? AND user_id = ? AND id = ? AND workspace_id > 0", id, uid, tid).Delete(&Token{}).Error
 }
 
-func WorkspaceAccess(id, uid int) (*WorkspaceMember, *WorkspaceSubscription, error) {
+type WorkspaceAccessInfo struct {
+	Member       *WorkspaceMember
+	Subscription *WorkspaceSubscription
+	GroupRatios  string
+}
+
+func WorkspaceAccess(id, uid int) (*WorkspaceAccessInfo, error) {
 	m, err := workspaceMember(DB, id, uid)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	now := common.GetTimestamp()
 	s, err := activeWorkspaceSubscription(DB, id, now)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if s != nil && !s.withinWindow(now) {
 		s = nil
 	}
 	var w Workspace
 	if DB.Where("id = ? AND closed = ?", id, false).First(&w).Error != nil {
-		return nil, nil, ErrWorkspaceAccess
+		return nil, ErrWorkspaceAccess
 	}
 	if s == nil && common.NormalizeBillingPreference(w.BillingPreference) == "subscription_only" {
-		return nil, nil, ErrWorkspaceAccess
+		return nil, ErrWorkspaceAccess
 	}
-	return m, s, nil
+	return &WorkspaceAccessInfo{Member: m, Subscription: s, GroupRatios: w.GroupRatios}, nil
 }
 
 // A positive seat count marks a team-only plan. Count pending checkouts too,

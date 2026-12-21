@@ -20,7 +20,9 @@ For commercial licensing, please contact support@quantumnous.com
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
   'Max RPM must be an integer between 0 and 2147483647',
-  // Users drawer: per-user group ratio validation (zod message).
+  'Workspace name must be 1 to 80 characters.',
+  'Workspace settings changed. Refresh the list and try again.',
+  'Updated settings for workspace #{{workspace_id}}',
   'Each group ratio must be a number between 0 and 100',
   'Referral withdrawals',
   'Generic / Gemini',

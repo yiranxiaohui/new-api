@@ -9,14 +9,17 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
@@ -375,9 +378,9 @@ func TestWorkspaceWalletWithoutSubscription(t *testing.T) {
 	require.NoError(t, err)
 	tok, err := model.ValidateUserToken(strings.TrimPrefix(raw, "sk-"))
 	require.NoError(t, err)
-	_, sub, err := model.WorkspaceAccess(w.Id, member.Id)
+	access, err := model.WorkspaceAccess(w.Id, member.Id)
 	require.NoError(t, err)
-	assert.Nil(t, sub)
+	assert.Nil(t, access.Subscription)
 	charge := model.WorkspaceCharge{WorkspaceId: w.Id, UserId: member.Id, TokenId: tok.Id, RequestId: "paygo-chat"}
 	_, err = model.AdjustWorkspaceCharge(charge, unit+1, model.WorkspaceReserve)
 	require.NoError(t, err)
@@ -673,4 +676,174 @@ func TestWorkspacePendingCheckoutPreservesCapacityAndDestination(t *testing.T) {
 	var payer model.User
 	require.NoError(t, model.DB.First(&payer, member.Id).Error)
 	assert.Equal(t, member.Quota, payer.Quota)
+}
+
+func TestAdminWorkspaceSettings(t *testing.T) {
+	owner, w, admin, _ := workspaceFixture(t)
+	other, err := model.CreateWorkspace(owner.UserID, "Studio_2")
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Model(admin).Updates(map[string]any{"role": common.RoleAdminUser, "password": "test-password-hash"}).Error)
+	require.NoError(t, model.PublishUserAuthCache(admin.Id))
+	identity, jwt := createAccessTokenTestSession(t, admin.Id, "workspace-admin")
+	ownerJWT, _, err := service.IssueAccessToken(owner)
+	require.NoError(t, err)
+	const path = "/api/admin/workspaces"
+	url := fmt.Sprintf("%s/%d", path, w.Id)
+	router := gin.New()
+	router.GET(path, middleware.AdminAuth(), AdminListWorkspaces)
+	router.PUT(path+"/:id", middleware.AdminAuth(), AdminUpdateWorkspace)
+	router.POST("/api/workspaces/manage", middleware.UserAuth(), ManageWorkspace)
+	pat, _ := createScopedAccessToken(t, admin.Id, 0, "user:read", "user:write")
+	for _, credential := range []string{ownerJWT, pat} {
+		assert.Equal(t, 403, accessTokenRequest(router, "GET", path, credential, "", "").Code)
+		assert.Equal(t, 403, accessTokenRequest(router, "PUT", url, credential, "", "{}").Code)
+	}
+
+	list := func(query string, total int) []model.AdminWorkspace {
+		t.Helper()
+		resp := accessTokenRequest(router, "GET", path+query, jwt, "", "")
+		require.Equal(t, 200, resp.Code)
+		var result struct {
+			Success bool
+			Data    struct {
+				Items []model.AdminWorkspace
+				Total int
+			}
+		}
+		require.NoError(t, common.Unmarshal(resp.Body.Bytes(), &result))
+		require.True(t, result.Success, resp.Body.String())
+		require.Equal(t, total, result.Data.Total)
+		return result.Data.Items
+	}
+	assert.Empty(t, list("?status=closed", 0))
+	assert.Equal(t, other.Id, list("?keyword=_2", 1)[0].Id)
+	items := list("?keyword=ENROLLMENT&status=active&p=2&page_size=1", 2)
+	require.Len(t, items, 1)
+	row := items[0]
+	assert.Equal(t, w.Id, row.Id)
+	assert.Equal(t, "enrollment-user", row.OwnerName)
+	assert.EqualValues(t, 1, row.MemberCount)
+	assert.Equal(t, "Studio plan", row.Plan)
+	assert.Equal(t, 3, row.Seats)
+	assert.True(t, row.CanEdit)
+	ratios := `{"default":0.8}`
+	op := model.WorkspaceMutation{WorkspaceId: w.Id, Action: "admin_update", Name: "  Studio Premium  ", GroupRatios: &ratios, Revision: row.Revision}
+	body, err := common.Marshal(op)
+	require.NoError(t, err)
+	verify := service.VerificationOperation{Scope: service.VerificationScopeWorkspace, Context: body}
+	save := func(proof string, payload string) *httptest.ResponseRecorder {
+		return accessTokenRequest(router, "PUT", url, jwt, proof, payload)
+	}
+	assert.Equal(t, 403, save("", string(body)).Code)
+	expired := issueSecurityEnrollmentProof(t, identity, verify, service.VerificationMethodPassword)
+	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("user_id = ?", admin.Id).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	assert.Equal(t, 403, save(expired, string(body)).Code)
+	for _, forged := range []string{strings.Replace(string(body), "0.8", "0", 1), strings.Replace(string(body), "Premium", "Basic", 1)} {
+		proof := issueSecurityEnrollmentProof(t, identity, verify, service.VerificationMethodPassword)
+		assert.Equal(t, 403, save(proof, forged).Code)
+	}
+	ownerProof := issueSecurityEnrollmentProof(t, owner, verify, service.VerificationMethodPassword)
+	res := accessTokenRequest(router, "POST", "/api/workspaces/manage", ownerJWT, ownerProof, string(body))
+	assert.Contains(t, res.Body.String(), `"success":false`)
+	assert.Equal(t, w.Name, list("?p=2&page_size=1", 2)[0].Name)
+
+	proof := issueSecurityEnrollmentProof(t, identity, verify, service.VerificationMethodPassword)
+	assert.Contains(t, save(proof, string(body)).Body.String(), `"success":true`)
+	assert.Equal(t, 403, save(proof, string(body)).Code)
+	var audit model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("action = ?", "workspace.admin_update").First(&audit).Error)
+	assert.Equal(t, admin.Id, audit.UserId)
+	assert.True(t, audit.Success)
+	assert.Equal(t, fmt.Sprintf("Updated settings for workspace #%d", w.Id), audit.Content)
+	logged, err := common.Marshal(audit)
+	require.NoError(t, err)
+	assert.NotContains(t, string(logged), proof)
+	assert.NotContains(t, string(logged), jwt)
+	updated := list("?keyword=premium", 1)[0]
+	assert.Equal(t, "Studio Premium", updated.Name)
+	assert.Equal(t, map[string]float64{"default": 0.8}, updated.Ratios)
+	assert.NotEqual(t, row.Revision, updated.Revision)
+	require.Error(t, model.UpdateWorkspaceSettings(common.RoleAdminUser, op), "stale form")
+	op.Revision = updated.Revision
+	view, err := model.GetWorkspace(w.Id, owner.UserID)
+	require.NoError(t, err)
+	public, err := common.Marshal(view)
+	require.NoError(t, err)
+	assert.NotContains(t, string(public), "group_ratios")
+	for _, bad := range []string{`{"default":null}`, `{"default":-1}`, `{"default":101}`, `{"default":"1"}`, `{"unknown":1}`, `null`, `[]`, `{"auto":1}`} {
+		op.GroupRatios = &bad
+		assert.Error(t, model.UpdateWorkspaceSettings(common.RoleAdminUser, op), bad)
+	}
+	op.GroupRatios = nil
+	require.Error(t, model.UpdateWorkspaceSettings(common.RoleAdminUser, op))
+	op.GroupRatios = &ratios
+	op.Name = " "
+	require.Error(t, model.UpdateWorkspaceSettings(common.RoleAdminUser, op))
+	op.Name = "Studio"
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", owner.UserID).Update("role", common.RoleAdminUser).Error)
+	require.ErrorIs(t, model.UpdateWorkspaceSettings(common.RoleAdminUser, op), model.ErrWorkspaceAccess)
+	require.NoError(t, model.DB.Model(w).Update("closed", true).Error)
+	assert.False(t, list("?status=closed", 1)[0].CanEdit)
+	require.ErrorIs(t, model.UpdateWorkspaceSettings(common.RoleRootUser, op), model.ErrWorkspaceAccess)
+}
+
+func TestWorkspaceGroupPricesAreIsolated(t *testing.T) {
+	owner, w, _, _ := workspaceFixture(t)
+	// Initialize dialect quoting for the personal key lookup, keeping audit logs separate.
+	t.Setenv("LOG_SQL_DSN", "")
+	logDB := model.LOG_DB
+	require.NoError(t, model.InitLogDB())
+	model.LOG_DB = logDB
+	regular, special := ratio_setting.GroupRatio2JSONString(), ratio_setting.GroupGroupRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(regular))
+		require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(special))
+	})
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":2,"vip":3}`))
+	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"vip":{"default":1.5}}`))
+	require.NoError(t, model.DB.Model(&model.WorkspaceSubscription{}).Where("workspace_id = ?", w.Id).Update("user_group", "vip").Error)
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", owner.UserID).Updates(map[string]any{"ratio": 4.0, "group_ratios": `{"default":0.25}`}).Error)
+	require.NoError(t, model.PublishUserAuthCache(owner.UserID))
+	wallet, err := model.CreateWorkspace(owner.UserID, "Wallet")
+	require.NoError(t, err)
+	teamKey, err := model.CreateWorkspaceKey(w.Id, owner.UserID, "team", "default")
+	require.NoError(t, err)
+	walletKey, err := model.CreateWorkspaceKey(wallet.Id, owner.UserID, "wallet", "default")
+	require.NoError(t, err)
+	personal := seedToken(t, model.DB, owner.UserID, "personal", strings.Repeat("x", 48))
+	router := gin.New()
+	var effective float64
+	router.POST("/v1/chat/completions", middleware.TokenAuth(), func(c *gin.Context) {
+		info := relaycommon.GenRelayInfoOpenAI(c, nil)
+		effective = helper.HandleGroupRatio(c, info).GroupRatio
+		c.Status(http.StatusOK)
+	})
+	price := func(key string) float64 {
+		t.Helper()
+		effective = -1
+		r := accessTokenRequest(router, "POST", "/v1/chat/completions", key, "", "{}")
+		require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+		return effective
+	}
+	setRatios := func(space *model.Workspace, ratios string) {
+		t.Helper()
+		page := &common.PageInfo{Page: 1, PageSize: 10}
+		require.NoError(t, model.ListAdminWorkspaces(common.RoleRootUser, space.Name, "", page))
+		rows := page.Items.([]model.AdminWorkspace)
+		require.Len(t, rows, 1)
+		require.NoError(t, model.UpdateWorkspaceSettings(common.RoleRootUser, model.WorkspaceMutation{WorkspaceId: space.Id, Name: space.Name, GroupRatios: &ratios, Revision: rows[0].Revision}))
+	}
+	assert.Equal(t, 1.5, price(teamKey))
+	assert.Equal(t, 2.0, price(walletKey))
+	setRatios(w, `{"default":0.8}`)
+	setRatios(wallet, `{"default":0.6}`)
+	assert.Equal(t, 0.8, price(teamKey))
+	assert.Equal(t, 0.6, price(walletKey))
+	assert.Equal(t, 0.25, price("sk-"+personal.Key))
+	setRatios(w, `{"default":0}`)
+	assert.Zero(t, price(teamKey))
+	setRatios(w, `{}`)
+	assert.Equal(t, 1.5, price(teamKey))
+	setRatios(wallet, "")
+	assert.Equal(t, 2.0, price(walletKey))
 }

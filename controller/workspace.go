@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"html"
+	"math"
 	"net/mail"
 	"net/url"
 	"slices"
@@ -195,4 +196,31 @@ func ManageWorkspace(c *gin.Context) {
 	}
 	model.RecordOperationAuditLog(uid, c.GetInt("role"), "Workspace operation", c.ClientIP(), "workspace."+op.Action, map[string]any{"workspace_id": id, "target": op.Target, "success": err == nil}, nil, &model.AuditRequestInfo{Status: 200, Success: err == nil, Method: c.Request.Method, Route: c.FullPath()}, c)
 	workspaceResponse(c, result, err)
+}
+
+func AdminListWorkspaces(c *gin.Context) {
+	page := common.GetPageQuery(c)
+	if page.Page < 1 || page.PageSize < 1 || page.Page-1 > math.MaxInt/page.PageSize {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	err := model.ListAdminWorkspaces(c.GetInt("role"), c.Query("keyword"), c.Query("status"), page)
+	workspaceResponse(c, page, err)
+}
+
+func AdminUpdateWorkspace(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	var op model.WorkspaceMutation
+	if err != nil || id <= 0 || c.ShouldBindJSON(&op) != nil || op.WorkspaceId != id || op.Action != "admin_update" {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if !verifyWorkspaceOperation(c, op) {
+		return
+	}
+	err = model.UpdateWorkspaceSettings(c.GetInt("role"), op)
+	if err == nil {
+		recordManageAudit(c, "workspace.admin_update", map[string]any{"workspace_id": id})
+	}
+	workspaceResponse(c, nil, err)
 }

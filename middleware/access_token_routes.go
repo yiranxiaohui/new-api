@@ -122,6 +122,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/user/2fa/stats":                          accessTokenScopeRule("user:read"),
 	"DELETE /api/user/:id/2fa":                         accessTokenScopeRule("user:write"),
 
+	"GET /api/admin/workspaces":                       accessTokenSessionRule,
+	"PUT /api/admin/workspaces/:id":                   accessTokenSessionRule,
 	"GET /api/workspaces":                             accessTokenSessionRule,
 	"POST /api/workspaces":                            accessTokenSessionRule,
 	"GET /api/workspaces/:id":                         accessTokenSessionRule,

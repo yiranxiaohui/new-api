@@ -58,7 +58,9 @@ export type AdminUserManageAction = 'disable' | 'enable' | 'promote' | 'demote'
 export type VerificationOperation =
   | {
       scope: 'workspace.manage'
-      context: import('@/features/workspaces/types').Operation
+      context:
+        | import('@/features/workspaces/types').Operation
+        | import('@/features/admin-workspaces/types').WorkspaceUpdate
     }
   | {
       scope: 'withdrawal.create'

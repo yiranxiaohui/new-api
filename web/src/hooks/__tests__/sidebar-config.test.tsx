@@ -141,6 +141,34 @@ describe('security sidebar visibility', () => {
   })
 })
 
+describe('workspace management navigation', () => {
+  it('places workspace management after Users with a legacy sidebar configuration', () => {
+    const { result } = sidebarFor({ admin: { enabled: true, user: true } })
+    const items =
+      result.current.find((group) => group.id === 'admin')?.items ?? []
+    const users = items.findIndex((item) => item.title === 'Users')
+    expect(users).toBeGreaterThanOrEqual(0)
+    expect(items[users + 1]).toMatchObject({
+      url: '/workspaces/admin',
+      requiredRole: ROLE.ADMIN,
+    })
+  })
+
+  it('allows hiding workspace management independently of Users', () => {
+    const config = parseSidebarModulesAdmin(null)
+    expect(config.admin.workspace).toBe(true)
+    config.admin.workspace = false
+    const { result } = sidebarFor(
+      JSON.parse(serializeSidebarModulesAdmin(config))
+    )
+    const titles = result.current.flatMap((group) =>
+      group.items.map((item) => item.title)
+    )
+    expect(titles).toContain('Users')
+    expect(titles).not.toContain('Workspace Management')
+  })
+})
+
 describe('audit log sidebar entry', () => {
   it('admin settings default Audit Logs to visible and preserve its independent toggle when saved', () => {
     const config = parseSidebarModulesAdmin(

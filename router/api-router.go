@@ -198,6 +198,10 @@ func SetApiRouter(router *gin.Engine) {
 			}
 		}
 
+		adminWorkspaces := apiRouter.Group("/admin/workspaces", middleware.AdminAuth(), middleware.DisableCache())
+		adminWorkspaces.GET("", controller.AdminListWorkspaces)
+		adminWorkspaces.PUT("/:id", middleware.UserCriticalRateLimit("workspace-update"), controller.AdminUpdateWorkspace)
+
 		workspaces := apiRouter.Group("/workspaces", middleware.UserAuth(), middleware.DisableCache())
 		workspaces.GET("", controller.ListWorkspaces)
 		workspaces.GET("/:id", controller.WorkspaceDetails)

@@ -629,14 +629,15 @@ func TokenAuth() func(c *gin.Context) {
 		}
 
 		if token.WorkspaceId != 0 {
-			m, s, err := model.WorkspaceAccess(token.WorkspaceId, token.UserId)
+			access, err := model.WorkspaceAccess(token.WorkspaceId, token.UserId)
 			// Legacy Midjourney refunds and dashboard billing readers are wallet-only.
 			route := c.FullPath()
 			personal := strings.Contains(route, "/dashboard/billing/") || strings.HasPrefix(route, "/mj/") || strings.HasPrefix(route, "/:mode/mj/")
-			if err != nil || !m.AllowsGroup(token.Group) || len(parts) != 1 || c.Query("key") != "" || personal {
+			if err != nil || !access.Member.AllowsGroup(token.Group) || len(parts) != 1 || c.Query("key") != "" || personal {
 				abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgWorkspaceDenied), types.ErrorCodeAccessDenied)
 				return
 			}
+			m := access.Member
 			release, ok := service.AcquireWorkspaceRequest(c, m)
 			if !ok {
 				abortWithOpenAiMessage(c, http.StatusTooManyRequests, i18n.T(c, i18n.MsgWorkspaceLimit))
@@ -645,11 +646,12 @@ func TokenAuth() func(c *gin.Context) {
 			if release != nil {
 				defer release()
 			}
-			// Only a workspace request inherits its plan's routing/price group.
+			// The plan sets routing. Only this workspace's overrides can change
+			// its final group prices, including when drawing from its wallet.
 			scoped := *userCache
-			scoped.Group, scoped.Ratio, scoped.GroupRatios = "default", nil, ""
-			if s != nil {
-				scoped.Group = s.UserGroup
+			scoped.Group, scoped.Ratio, scoped.GroupRatios = "default", nil, access.GroupRatios
+			if access.Subscription != nil {
+				scoped.Group = access.Subscription.UserGroup
 			}
 			userCache = &scoped
 			token.ModelLimitsEnabled, token.ModelLimits = m.Models != "", m.Models
