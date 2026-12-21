@@ -127,6 +127,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/workspaces":                             accessTokenSessionRule,
 	"POST /api/workspaces":                            accessTokenSessionRule,
 	"GET /api/workspaces/:id":                         accessTokenSessionRule,
+	"POST /api/workspaces/:id/keys/:key_id/key":       accessTokenSessionRule,
 	"GET /api/workspaces/:id/wallet":                  accessTokenSessionRule,
 	"POST /api/workspaces/:id/topup/:provider/amount": accessTokenSessionRule,
 	"POST /api/workspaces/:id/topup/:provider/pay":    accessTokenSessionRule,

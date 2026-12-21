@@ -196,6 +196,45 @@ it('requires an available group and a nonblank name for a new key', async () => 
   expect(create).toBeDisabled()
 })
 
+it('loads a workspace key once and allows repeated copies', async () => {
+  const u = userEvent.setup()
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({
+      data: { success: true, data: { key: 'sk-workspace-secret' } },
+    })
+  const writeText = vi
+    .spyOn(navigator.clipboard, 'writeText')
+    .mockResolvedValue()
+
+  render(
+    <WorkspaceKeys
+      data={{
+        ...data,
+        keys: [
+          { id: 55, name: 'CI', group: 'default', created_time: 1 },
+        ],
+      }}
+      busy={false}
+      manage={vi.fn()}
+    />
+  )
+
+  const copy = screen.getByRole('button', { name: 'Copy API key: CI' })
+  await u.click(copy)
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith('sk-workspace-secret')
+  )
+  await u.click(copy)
+
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
+  expect(post).toHaveBeenCalledExactlyOnceWith(
+    '/api/workspaces/12/keys/55/key',
+    {},
+    expect.any(Object)
+  )
+})
+
 it('pays for a team plan only from the selected wallet after verification', async () => {
   const u = userEvent.setup()
   const post = vi

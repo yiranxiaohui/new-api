@@ -399,7 +399,11 @@ func CreateWorkspaceKey(id, uid int, name, group string) (string, error) {
 		return "", common.NewMessage("Invalid parameters")
 	}
 	raw := "ws_" + workspaceSecret()
-	err := DB.Transaction(func(tx *gorm.DB) error {
+	secret, err := encryptWorkspaceKeySecret(raw)
+	if err != nil {
+		return "", err
+	}
+	err = DB.Transaction(func(tx *gorm.DB) error {
 		if _, err := lockWorkspace(tx, id); err != nil {
 			return err
 		}
@@ -416,7 +420,7 @@ func CreateWorkspaceKey(id, uid int, name, group string) (string, error) {
 		}
 		return tx.Create(&Token{
 			WorkspaceId: id, UserId: uid, Name: name, Group: group,
-			Key: "ws_" + workspaceDigest(raw), CreatedTime: common.GetTimestamp(),
+			Key: "ws_" + workspaceDigest(raw), WorkspaceKeySecret: secret, CreatedTime: common.GetTimestamp(),
 			ExpiredTime: -1, UnlimitedQuota: true, Status: common.TokenStatusEnabled,
 		}).Error
 	})
@@ -424,6 +428,28 @@ func CreateWorkspaceKey(id, uid int, name, group string) (string, error) {
 		return "", err
 	}
 	return "sk-" + raw, nil
+}
+
+func GetWorkspaceKey(id, uid, tid int) (string, error) {
+	if id <= 0 || uid <= 0 || tid <= 0 {
+		return "", ErrWorkspaceAccess
+	}
+	if _, err := workspaceMember(DB, id, uid); err != nil {
+		return "", err
+	}
+	var workspace Workspace
+	if err := DB.Where("id = ? AND closed = ?", id, false).First(&workspace).Error; err != nil {
+		return "", ErrWorkspaceAccess
+	}
+	var token Token
+	if err := DB.Where("id = ? AND workspace_id = ? AND user_id = ?", tid, id, uid).First(&token).Error; err != nil {
+		return "", ErrWorkspaceAccess
+	}
+	secret, err := decryptWorkspaceKeySecret(token.WorkspaceKeySecret)
+	if err != nil {
+		return "", ErrWorkspaceKeyUnavailable
+	}
+	return "sk-" + secret, nil
 }
 
 func RevokeWorkspaceKey(id, uid, tid int) error {

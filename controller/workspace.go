@@ -59,6 +59,26 @@ func WorkspaceHistory(c *gin.Context) {
 	workspaceResponse(c, history, err)
 }
 
+func GetWorkspaceKey(c *gin.Context) {
+	workspaceID, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		common.ApiError(c, model.ErrWorkspaceAccess)
+		return
+	}
+	keyID, err := strconv.Atoi(c.Param("key_id"))
+	if err != nil {
+		common.ApiError(c, model.ErrWorkspaceAccess)
+		return
+	}
+	key, err := model.GetWorkspaceKey(workspaceID, c.GetInt("id"), keyID)
+	recordUserSecurityAudit(c, c.GetInt("id"), "token.key_view", map[string]any{
+		"id":           keyID,
+		"workspace_id": workspaceID,
+		"success":      err == nil,
+	})
+	workspaceResponse(c, gin.H{"key": key}, err)
+}
+
 func CreateWorkspace(c *gin.Context) {
 	var req struct {
 		Name string `json:"name"`

@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check, Copy } from 'lucide-react'
-import { type ReactNode } from 'react'
+import { Check, Copy, Loader2 } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -31,6 +31,8 @@ import { cn } from '@/lib/utils'
 
 interface CopyButtonProps {
   value: string
+  resolveValue?: () => Promise<string | null>
+  disabled?: boolean
   children?: ReactNode
   className?: string
   iconClassName?: string
@@ -50,29 +52,58 @@ export function CopyButton({
   size = 'icon',
   tooltip,
   successTooltip,
+  resolveValue,
+  disabled = false,
   'aria-label': ariaLabel,
 }: CopyButtonProps) {
   const { t } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
-  const isCopied = copiedText === value
+  const [resolvedValue, setResolvedValue] = useState<{
+    source: string
+    value: string
+  } | null>(null)
+  const [isResolving, setIsResolving] = useState(false)
+  const currentValue =
+    resolvedValue?.source === value ? resolvedValue.value : value
+  const isCopied = copiedText === currentValue
   const resolvedTooltip = tooltip ?? t('Copy to clipboard')
   const resolvedSuccessTooltip = successTooltip ?? t('Copied!')
   const resolvedAriaLabel = ariaLabel ?? resolvedTooltip
   const copiedAriaLabel = t('Copied')
+  let icon = <Copy className={cn(iconClassName)} />
+  let buttonLabel = resolvedAriaLabel
+  if (isResolving) {
+    icon = <Loader2 className={cn('animate-spin', iconClassName)} />
+    buttonLabel = t('Loading...')
+  } else if (isCopied) {
+    icon = <Check className={cn('text-success', iconClassName)} />
+    buttonLabel = copiedAriaLabel
+  }
+  const handleCopy = async () => {
+    if (disabled || isResolving) return
+    let nextValue = currentValue
+    if (!nextValue && resolveValue) {
+      setIsResolving(true)
+      try {
+        nextValue = (await resolveValue()) ?? ''
+        if (nextValue) setResolvedValue({ source: value, value: nextValue })
+      } finally {
+        setIsResolving(false)
+      }
+    }
+    if (nextValue) await copyToClipboard(nextValue)
+  }
 
   const button = (
     <Button
       variant={variant}
       size={size}
       className={cn('shrink-0', className)}
-      onClick={() => copyToClipboard(value)}
-      aria-label={isCopied ? copiedAriaLabel : resolvedAriaLabel}
+      onClick={() => void handleCopy()}
+      disabled={disabled || isResolving}
+      aria-label={buttonLabel}
     >
-      {isCopied ? (
-        <Check className={cn('text-success', iconClassName)} />
-      ) : (
-        <Copy className={cn(iconClassName)} />
-      )}
+      {icon}
       {children}
     </Button>
   )
@@ -80,7 +111,7 @@ export function CopyButton({
   if (tooltip || successTooltip) {
     return (
       <Tooltip>
-        <TooltipTrigger render={button}></TooltipTrigger>
+        <TooltipTrigger render={button} />
         <TooltipContent>
           <p>{isCopied ? resolvedSuccessTooltip : resolvedTooltip}</p>
         </TooltipContent>

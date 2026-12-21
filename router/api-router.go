@@ -205,6 +205,7 @@ func SetApiRouter(router *gin.Engine) {
 		workspaces := apiRouter.Group("/workspaces", middleware.UserAuth(), middleware.DisableCache())
 		workspaces.GET("", controller.ListWorkspaces)
 		workspaces.GET("/:id", controller.WorkspaceDetails)
+		workspaces.POST("/:id/keys/:key_id/key", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.GetWorkspaceKey)
 		workspaces.GET("/:id/usage", controller.WorkspaceHistory)
 		workspaces.GET("/:id/wallet", controller.WorkspaceWalletLedger)
 		workspaces.POST("/:id/topup/:provider/amount", controller.WorkspaceCheckout)

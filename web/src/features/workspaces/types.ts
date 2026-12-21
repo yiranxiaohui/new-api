@@ -81,8 +81,14 @@ export type WorkspaceData = Workspace & {
     window_timezone: string
   }[]
   invites: { id: number; email: string; expires_at: number }[]
-  keys: { id: number; name: string; group: string; created_time: number }[]
+  keys: WorkspaceKey[]
   groups: string[] | null
+}
+export type WorkspaceKey = {
+  id: number
+  name: string
+  group: string
+  created_time: number
 }
 export type WalletEntry = {
   id: number
