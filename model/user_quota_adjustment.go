@@ -42,7 +42,8 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 		if operatorRole != common.RoleRootUser && operatorRole <= user.Role {
 			return ErrUserQuotaPermission
 		}
-		if user.Quota > common.MaxWalletQuota || user.Quota < -common.MaxWalletQuota {
+		// Only an absolute override can repair an out-of-range legacy balance.
+		if mode != "override" && (user.Quota > common.MaxWalletQuota || user.Quota < -common.MaxWalletQuota) {
 			return ErrWalletQuotaLimitExceeded
 		}
 		quota := decimal.NewFromInt(int64(value))
@@ -75,12 +76,8 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 	}
 
 	// Apply only the committed difference, preserving outstanding reservations.
-	// Both balances are bounded above, so their difference fits in int64.
-	delta := int64(adjustment.After) - int64(adjustment.Before)
-	if delta != 0 {
-		if err := cacheIncrUserQuota(userID, delta); err != nil {
-			common.SysError(common.LogText("failed to sync manual quota adjustment for user %d: %s", userID, err))
-		}
+	if err := adjustment.syncQuotaCache(); err != nil {
+		common.SysError(common.LogText("failed to sync manual quota adjustment for user %d: %s", userID, err))
 	}
 	return &adjustment, nil
 }

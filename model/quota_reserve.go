@@ -36,6 +36,14 @@ if tonumber(redis.call('HGET', KEYS[1], 'Id') or '0') ~= tonumber(ARGV[2])
   return -1
 end
 redis.call('HINCRBY', KEYS[1], 'Quota', ARGV[1])
+if ARGV[4] then
+  local result = redis.pcall('HINCRBY', KEYS[1], 'Quota', ARGV[4])
+  if type(result) == 'table' and result.err then
+    -- Redis does not roll back the first increment on error. Reload from the database.
+    redis.call('DEL', KEYS[1])
+    return result
+  end
+end
 return 1`
 
 const tokenQuotaReserveScript = `
@@ -88,6 +96,23 @@ func cacheApplyUserQuotaDelta(userID int, delta int64) (cacheQuotaResult, error)
 	result, err := common.RDB.Eval(context.Background(), userQuotaDeltaScript,
 		[]string{getUserCacheKey(userID)}, delta, userID, userCacheSchemaVersion).Int()
 	return quotaResultFromLua(result, err)
+}
+
+func (a UserQuotaAdjustment) syncQuotaCache() error {
+	if !common.RedisEnabled || a.Before == a.After {
+		return nil
+	}
+	before, after := int64(a.Before), int64(a.After)
+	if before >= -common.MaxWalletQuota && before <= common.MaxWalletQuota {
+		_, err := cacheApplyUserQuotaDelta(a.UserID, after-before)
+		return err
+	}
+
+	// A legacy balance can span all of int64. Split it before subtracting so
+	// both increments fit, and apply them in one script to hide the midpoint.
+	half := before / 2
+	return common.RDB.Eval(context.Background(), userQuotaDeltaScript,
+		[]string{getUserCacheKey(a.UserID)}, -half, a.UserID, userCacheSchemaVersion, after-(before-half)).Err()
 }
 
 func cacheTryReserveTokenQuota(id int, key string, amount int64) (cacheQuotaResult, error) {
