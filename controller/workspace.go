@@ -39,8 +39,8 @@ func ListWorkspaces(c *gin.Context) {
 func WorkspaceDetails(c *gin.Context) {
 	id, _ := strconv.Atoi(c.Param("id"))
 	w, err := model.GetWorkspace(id, c.GetInt("id"))
-	if err == nil && len(w.Subscriptions) > 0 {
-		group := w.Subscriptions[0].UserGroup
+	if err == nil {
+		group := w.BillingGroup
 		for name := range service.GetUserUsableGroups(group) {
 			if w.Me.AllowsGroup(name) && service.IsUserSelectableGroup(group, name) {
 				w.Groups = append(w.Groups, name)
@@ -149,7 +149,7 @@ func ManageWorkspace(c *gin.Context) {
 	switch op.Action {
 	case "key":
 		w, e := model.GetWorkspace(id, uid)
-		if e != nil || len(w.Subscriptions) == 0 || !service.IsUserSelectableGroup(w.Subscriptions[0].UserGroup, op.Group) {
+		if e != nil || !service.IsUserSelectableGroup(w.BillingGroup, op.Group) {
 			common.ApiError(c, model.ErrWorkspaceAccess)
 			return
 		}
@@ -187,7 +187,7 @@ func ManageWorkspace(c *gin.Context) {
 				}
 			}
 		}
-	case "update", "remove", "close", "revoke":
+	case "update", "remove", "close", "revoke", "billing":
 		err = op.Apply(uid)
 	default:
 		common.ApiErrorT(c, "Invalid parameters")

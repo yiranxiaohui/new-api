@@ -90,6 +90,10 @@ function Purchase({ data: w }: { data: WorkspaceData }) {
   )
   const [selected, setSelected] = useState<PlanRecord | null>(null)
   const verification = useSecureVerification()
+  const methodLabels: Record<string, string> = {
+    workspace_balance: t('Workspace balance'),
+    balance: t('Personal balance'),
+  }
   if (plans.isPending) return <LoadingState />
   if (plans.isError) return <ErrorState onRetry={() => void plans.refetch()} />
   if (!plans.data.length) {
@@ -148,6 +152,7 @@ function Purchase({ data: w }: { data: WorkspaceData }) {
           if (!open) setSelected(null)
         }}
         workspace={{
+          balance: w.wallet_quota - w.wallet_reserved,
           id: w.id,
           name: w.name,
           authorize: async (method, plan) =>
@@ -165,7 +170,7 @@ function Purchase({ data: w }: { data: WorkspaceData }) {
                   w.name,
                   selected?.plan.title,
                   formatBillingCurrencyFromUSD(selected?.plan.price_amount),
-                  method,
+                  methodLabels[method] ?? method,
                 ].join(' · '),
               })
             )?.proof_token,

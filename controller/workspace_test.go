@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
@@ -25,7 +27,7 @@ import (
 func workspaceFixture(t *testing.T) (service.AuthIdentity, *model.Workspace, *model.User, *model.SubscriptionPlan) {
 	t.Helper()
 	owner, identity := setupSecurityEnrollmentTest(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.Workspace{}, &model.WorkspaceMember{}, &model.WorkspaceInvite{}, &model.WorkspaceSubscription{}, &model.WorkspaceCharge{}, &model.WorkspaceBudget{}, &model.SubscriptionPlan{}, &model.SubscriptionOrder{}, &model.UserSubscription{}, &model.TopUp{}, &model.Token{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.Workspace{}, &model.WorkspaceWalletEntry{}, &model.WorkspaceMember{}, &model.WorkspaceInvite{}, &model.WorkspaceSubscription{}, &model.WorkspaceCharge{}, &model.WorkspaceBudget{}, &model.SubscriptionPlan{}, &model.SubscriptionOrder{}, &model.UserSubscription{}, &model.TopUp{}, &model.Token{}))
 	require.NoError(t, model.LOG_DB.AutoMigrate(&model.Log{}))
 	require.NoError(t, model.PurgeSubscriptionPlanCache())
 	t.Cleanup(func() { _ = model.PurgeSubscriptionPlanCache() })
@@ -301,4 +303,374 @@ func TestWorkspaceSeatAndRateLimits(t *testing.T) {
 	release()
 	_, ok = service.AcquireWorkspaceRequest(c, m)
 	assert.False(t, ok)
+}
+
+func TestWorkspaceWalletProviderCredits(t *testing.T) {
+	owner, w, member, _ := workspaceFixture(t)
+	var before model.User
+	require.NoError(t, model.DB.First(&before, owner.UserID).Error)
+	unit := int64(common.QuotaPerUnit)
+	providers := []struct {
+		provider string
+		credit   int64
+		complete func(string) error
+	}{
+		{model.PaymentProviderStripe, 2 * unit, func(ref string) error { return model.Recharge(ref, "team-customer", "") }},
+		{model.PaymentProviderEpay, 3 * unit, func(ref string) error { _, err := model.RechargeEpay(ref, "alipay", ""); return err }},
+		{model.PaymentProviderCreem, 3, func(ref string) error { return model.RechargeCreem(ref, "workspace@example.org", "", "") }},
+		{model.PaymentProviderWaffo, 3 * unit, func(ref string) error { return model.RechargeWaffo(ref, "") }},
+		{model.PaymentProviderWaffoPancake, 3 * unit, model.RechargeWaffoPancake},
+		{model.PaymentProviderCreem, 3, func(ref string) error { return model.ManualCompleteTopUp(ref, "") }},
+	}
+	var total int64
+	for i, tc := range providers {
+		order := &model.TopUp{WorkspaceId: w.Id, UserId: owner.UserID, PaymentMethod: tc.provider, PaymentProvider: tc.provider, TradeNo: fmt.Sprintf("payment-%d", i), Amount: 3, Money: 2, Status: common.TopUpStatusPending}
+		require.NoError(t, order.Insert())
+		if i == 0 {
+			_, err := model.RechargeEpay(order.TradeNo, "", "")
+			require.ErrorIs(t, err, model.ErrPaymentMethodMismatch)
+			require.Error(t, (model.WorkspaceMutation{WorkspaceId: w.Id, Action: "close"}).Apply(owner.UserID))
+		}
+		for range 2 {
+			require.NoError(t, tc.complete(order.TradeNo))
+		}
+		total += tc.credit
+		entries, err := model.WorkspaceLedger(w.Id, owner.UserID, 0)
+		require.NoError(t, err)
+		require.Len(t, entries, i+1)
+		assert.Equal(t, order.TradeNo, entries[0].Reference)
+		assert.Equal(t, total, entries[0].BalanceAfter)
+		assert.Equal(t, tc.credit, entries[0].Delta)
+	}
+	var after model.User
+	require.NoError(t, model.DB.First(&after, owner.UserID).Error)
+	assert.Equal(t, before.Quota, after.Quota)
+	assert.Equal(t, before.Email, after.Email)
+	assert.Equal(t, before.StripeCustomer, after.StripeCustomer)
+	_, err := model.WorkspaceLedger(w.Id, member.Id, 0)
+	require.ErrorIs(t, err, model.ErrWorkspaceAccess)
+	require.ErrorIs(t, model.ValidateWorkspaceTopUp(model.DB, w.Id, owner.UserID, common.MaxWalletQuota), model.ErrTopUpQuotaLimitExceeded)
+	require.Error(t, (model.WorkspaceMutation{WorkspaceId: w.Id, Action: "close"}).Apply(owner.UserID))
+}
+
+func TestWorkspaceWalletWithoutSubscription(t *testing.T) {
+	owner, _, member, plan := workspaceFixture(t)
+	w, err := model.CreateWorkspace(owner.UserID, "Pay as you go")
+	require.NoError(t, err)
+	unit := int64(common.QuotaPerUnit)
+	order := model.TopUp{WorkspaceId: w.Id, UserId: owner.UserID, PaymentProvider: model.PaymentProviderEpay, TradeNo: "paygo", Amount: 2, Money: 2, Status: common.TopUpStatusPending}
+	require.NoError(t, order.Insert())
+	_, err = model.RechargeEpay(order.TradeNo, "alipay", "")
+	require.NoError(t, err)
+	_, code, err := model.CreateWorkspaceInvite(w.Id, owner.UserID, "")
+	require.NoError(t, err)
+	_, err = model.AcceptWorkspaceInvite(member.Id, code)
+	require.NoError(t, err)
+	_, err = model.WorkspaceLedger(w.Id, member.Id, 0)
+	require.ErrorIs(t, err, model.ErrWorkspaceAccess)
+	require.ErrorIs(t, model.PurchaseWithWorkspaceBalance(member.Id, plan.Id, w.Id, 1), model.ErrWorkspaceAccess)
+	pref := model.WorkspaceMutation{WorkspaceId: w.Id, Action: "billing", Name: "wallet_first"}
+	require.ErrorIs(t, pref.Apply(member.Id), model.ErrWorkspaceAccess)
+	raw, err := model.CreateWorkspaceKey(w.Id, member.Id, "Team", "default")
+	require.NoError(t, err)
+	tok, err := model.ValidateUserToken(strings.TrimPrefix(raw, "sk-"))
+	require.NoError(t, err)
+	_, sub, err := model.WorkspaceAccess(w.Id, member.Id)
+	require.NoError(t, err)
+	assert.Nil(t, sub)
+	charge := model.WorkspaceCharge{WorkspaceId: w.Id, UserId: member.Id, TokenId: tok.Id, RequestId: "paygo-chat"}
+	_, err = model.AdjustWorkspaceCharge(charge, unit+1, model.WorkspaceReserve)
+	require.NoError(t, err)
+	require.Error(t, model.PurchaseWithWorkspaceBalance(owner.UserID, plan.Id, w.Id, 1))
+	_, err = model.AdjustWorkspaceCharge(charge, 25, model.WorkspaceSettle)
+	require.NoError(t, err)
+	require.NoError(t, model.PurchaseWithWorkspaceBalance(owner.UserID, plan.Id, w.Id, 1))
+	require.NoError(t, pref.Apply(owner.UserID))
+	for range 2 {
+		_, err = model.AdjustWorkspaceCharge(charge, 0, model.WorkspaceRefund)
+		require.NoError(t, err)
+	}
+	view, err := model.GetWorkspace(w.Id, owner.UserID)
+	require.NoError(t, err)
+	require.Len(t, view.Subscriptions, 1)
+	assert.Equal(t, unit, view.WalletQuota)
+	assert.Zero(t, view.WalletReserved)
+	assert.Zero(t, view.Subscriptions[0].AmountUsed)
+	ledger, err := model.WorkspaceLedger(w.Id, owner.UserID, 0)
+	require.NoError(t, err)
+	require.Len(t, ledger, 4)
+	assert.Equal(t, []int64{25, -unit, -25, 2 * unit}, []int64{ledger[0].Delta, ledger[1].Delta, ledger[2].Delta, ledger[3].Delta})
+	require.NoError(t, model.PurchaseWithWorkspaceBalance(owner.UserID, plan.Id, w.Id, 1))
+	view, err = model.GetWorkspace(w.Id, owner.UserID)
+	require.NoError(t, err)
+	assert.Zero(t, view.AvailableQuota())
+	require.Len(t, view.Subscriptions, 2)
+	assert.Equal(t, view.Subscriptions[0].EndTime, view.Subscriptions[1].StartTime)
+	var account model.User
+	require.NoError(t, model.DB.First(&account, owner.UserID).Error)
+	assert.EqualValues(t, 5000000-unit, account.Quota)
+}
+
+func TestWorkspaceWalletPreferencesAndSharedLimits(t *testing.T) {
+	owner, w, member, _ := workspaceFixture(t)
+	_, code, err := model.CreateWorkspaceInvite(w.Id, owner.UserID, "")
+	require.NoError(t, err)
+	_, err = model.AcceptWorkspaceInvite(member.Id, code)
+	require.NoError(t, err)
+	require.NoError(t, model.DB.AutoMigrate(&model.Redemption{}))
+	redemption := model.Redemption{Key: strings.Repeat("b", 32), Quota: 80, Status: common.RedemptionCodeStatusEnabled}
+	require.NoError(t, redemption.Insert())
+	_, err = model.RedeemFor(redemption.Key, member.Id, w.Id)
+	require.Error(t, err)
+	_, err = model.RedeemFor(redemption.Key, owner.UserID, w.Id)
+	require.NoError(t, err)
+	_, err = model.RedeemFor(redemption.Key, owner.UserID, w.Id)
+	require.Error(t, err)
+	raw, err := model.CreateWorkspaceKey(w.Id, member.Id, "Team", "default")
+	require.NoError(t, err)
+	token, err := model.ValidateUserToken(strings.TrimPrefix(raw, "sk-"))
+	require.NoError(t, err)
+	update := model.WorkspaceMutation{Action: "update", WorkspaceId: w.Id, Target: member.Id, Role: model.WorkspaceMemberRole, Limits: &model.WorkspaceLimits{Weekly: 150}}
+	require.NoError(t, update.Apply(owner.UserID))
+	for i, tc := range []struct {
+		pref        string
+		amount      int64
+		reject      bool
+		wallet, sub int64
+	}{
+		{"subscription_first", 40, false, 80, 40},
+		{"wallet_first", 10, false, 70, 40},
+		{"wallet_only", 75, true, 70, 40},
+		{"subscription_only", 65, true, 70, 40},
+		{"subscription_first", 65, false, 5, 40},
+		{"wallet_first", 25, false, 5, 65},
+		{"subscription_only", 11, true, 5, 65},
+		{"wallet_only", 5, false, 0, 65},
+		{"wallet_only", 1, true, 0, 65},
+	} {
+		require.NoError(t, (model.WorkspaceMutation{WorkspaceId: w.Id, Action: "billing", Name: tc.pref}).Apply(owner.UserID))
+		charge := model.WorkspaceCharge{RequestId: fmt.Sprintf("switch-%d", i), TokenId: token.Id, UserId: member.Id, WorkspaceId: w.Id}
+		_, err = model.AdjustWorkspaceCharge(charge, tc.amount, model.WorkspaceReserve)
+		if tc.reject {
+			require.ErrorIs(t, err, model.ErrWorkspaceLimit)
+		} else {
+			require.NoError(t, err)
+			_, err = model.AdjustWorkspaceCharge(charge, tc.amount, model.WorkspaceSettle)
+			require.NoError(t, err)
+		}
+		view, err := model.GetWorkspace(w.Id, member.Id)
+		require.NoError(t, err)
+		assert.Equal(t, tc.wallet, view.WalletQuota)
+		assert.Zero(t, view.WalletReserved)
+		assert.Equal(t, tc.sub, view.Subscriptions[0].AmountUsed)
+		assert.Equal(t, 80-tc.wallet+tc.sub, view.Me.Used[1])
+	}
+	var after model.User
+	require.NoError(t, model.DB.First(&after, member.Id).Error)
+	assert.Equal(t, member.Quota, after.Quota)
+}
+
+func TestWorkspaceWalletConcurrentCharges(t *testing.T) {
+	owner, w, _, _ := workspaceFixture(t)
+	require.NoError(t, model.DB.Model(w).Updates(map[string]any{"wallet_quota": 100, "billing_preference": "wallet_only"}).Error)
+	raw, err := model.CreateWorkspaceKey(w.Id, owner.UserID, "Team", "default")
+	require.NoError(t, err)
+	tok, err := model.ValidateUserToken(strings.TrimPrefix(raw, "sk-"))
+	require.NoError(t, err)
+	var wg sync.WaitGroup
+	var results [2]error
+	for i := range results {
+		wg.Go(func() {
+			_, results[i] = model.AdjustWorkspaceCharge(model.WorkspaceCharge{WorkspaceId: w.Id, UserId: owner.UserID, RequestId: fmt.Sprintf("concurrent-wallet-%d", i), TokenId: tok.Id}, 60, model.WorkspaceReserve)
+		})
+	}
+	wg.Wait()
+	if results[0] != nil {
+		results[0], results[1] = results[1], results[0]
+	}
+	require.NoError(t, results[0])
+	require.ErrorIs(t, results[1], model.ErrWorkspaceLimit)
+	view, err := model.GetWorkspace(w.Id, owner.UserID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 40, view.AvailableQuota())
+	assert.Zero(t, view.Subscriptions[0].AmountUsed)
+}
+
+func TestWorkspaceCheckoutVerificationAndDestination(t *testing.T) {
+	setupEpayCallbackTest(t)
+	operation_setting.EpayKey = "test-key"
+	operation_setting.GetPaymentSetting().EpaySignType = operation_setting.EpaySignTypeMD5
+	owner, w, member, plan := workspaceFixture(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.InvoiceOrder{}, &model.Redemption{}))
+	issue := func(op model.WorkspaceMutation) string {
+		t.Helper()
+		payload, err := common.Marshal(op)
+		require.NoError(t, err)
+		return issueSecurityEnrollmentProof(t, owner, service.VerificationOperation{Scope: service.VerificationScopeWorkspace, Context: payload}, service.VerificationMethodPassword)
+	}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("id", owner.UserID)
+		c.Set("session_id", owner.SessionID)
+		c.Set("auth_version", owner.UserAuthVersion)
+		c.Set("session_version", owner.SessionVersion)
+		c.Set("role", common.RoleCommonUser)
+	})
+	r.POST("/api/workspaces/:id/topup/:provider/pay", WorkspaceCheckout)
+	r.POST("/api/workspaces/:id/topup/:provider/amount", WorkspaceCheckout)
+	r.POST("/api/workspaces/:id/redeem", WorkspaceRedeem)
+	r.POST("/api/subscription/balance/pay", SubscriptionRequestBalancePay)
+	request := func(path, body, proof string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Security-Proof", proof)
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	base := fmt.Sprintf("/api/workspaces/%d", w.Id)
+	denial := securityEnrollmentRequest("GET", base+"/wallet", "", "", service.AuthIdentity{UserID: member.Id}, withAccessTokenID(WorkspaceWalletLedger, w.Id))
+	assert.Contains(t, denial.Body.String(), `"success":false`)
+	topup := model.WorkspaceMutation{Action: "topup", WorkspaceId: w.Id, Name: "epay/alipay", Target: 10}
+	pay := base + "/topup/epay/pay"
+	body := `{"amount":10,"payment_method":"alipay"}`
+	require.Contains(t, request(base+"/topup/epay/amount", body, "").Body.String(), `"message":"success"`)
+	for _, amount := range []int{-1, 0, common.MaxWalletQuota + 1} {
+		invalid := fmt.Sprintf(`{"amount":%d,"payment_method":"alipay"}`, amount)
+		require.Contains(t, request(pay, invalid, "").Body.String(), `"message":"error"`)
+	}
+	require.Equal(t, http.StatusForbidden, request(pay, body, "").Code)
+	require.Equal(t, http.StatusForbidden, request(pay, strings.Replace(body, "10", "11", 1), issue(topup)).Code)
+	another, err := model.CreateWorkspace(owner.UserID, "Second")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, request(fmt.Sprintf("/api/workspaces/%d/topup/epay/pay", another.Id), body, issue(topup)).Code)
+	proof := issue(topup)
+	require.Contains(t, request(pay, body, proof).Body.String(), `"message":"success"`)
+	require.Equal(t, http.StatusForbidden, request(pay, body, proof).Code)
+	var orders []model.TopUp
+	require.NoError(t, model.DB.Find(&orders).Error)
+	require.Len(t, orders, 1)
+	require.Equal(t, w.Id, orders[0].WorkspaceId)
+	require.EqualValues(t, 10*common.QuotaPerUnit, orders[0].WorkspaceQuota)
+	require.NoError(t, model.ManualCompleteTopUp(orders[0].TradeNo, ""))
+	page := &common.PageInfo{Page: 1, PageSize: 10}
+	_, total, err := model.GetUserTopUps(owner.UserID, page)
+	require.NoError(t, err)
+	assert.Zero(t, total)
+	_, total, err = model.SearchUserTopUps(owner.UserID, orders[0].TradeNo, page)
+	require.NoError(t, err)
+	assert.Zero(t, total)
+	code := model.Redemption{Key: strings.Repeat("d", 32), Quota: 50, Status: common.RedemptionCodeStatusEnabled}
+	require.NoError(t, code.Insert())
+	redeem := model.WorkspaceMutation{WorkspaceId: w.Id, Action: "redeem", Name: fmt.Sprintf("%x", sha256.Sum256([]byte(code.Key)))}
+	codeBody := fmt.Sprintf(`{"key":%q}`, code.Key)
+	require.Equal(t, http.StatusForbidden, request(base+"/redeem", `{"key":"other"}`, issue(redeem)).Code)
+	proof = issue(redeem)
+	require.Contains(t, request(base+"/redeem", codeBody, proof).Body.String(), `"success":true`)
+	require.Equal(t, http.StatusForbidden, request(base+"/redeem", codeBody, proof).Code)
+	purchase := model.WorkspaceMutation{WorkspaceId: w.Id, Action: "pay", Target: plan.Id, Name: model.PaymentMethodWorkspace, Price: plan.PriceAmount}
+	buy := "/api/subscription/balance/pay"
+	planBody := fmt.Sprintf(`{"plan_id":%d,"workspace_id":%d,"source":"workspace_balance"}`, plan.Id, w.Id)
+	require.Equal(t, http.StatusForbidden, request(buy, strings.Replace(planBody, "workspace_balance", "", 1), issue(purchase)).Code)
+	proof = issue(purchase)
+	require.Contains(t, request(buy, planBody, proof).Body.String(), `"success":true`)
+	require.Equal(t, http.StatusForbidden, request(buy, planBody, proof).Code)
+	var user model.User
+	require.NoError(t, model.DB.First(&user, owner.UserID).Error)
+	assert.EqualValues(t, 5000000-common.QuotaPerUnit, user.Quota)
+	view, err := model.GetWorkspace(w.Id, owner.UserID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 9*common.QuotaPerUnit+50, view.AvailableQuota())
+	require.Len(t, view.Subscriptions, 2)
+	ledger, err := model.WorkspaceLedger(w.Id, owner.UserID, 0)
+	require.NoError(t, err)
+	require.Len(t, ledger, 3)
+	assert.Equal(t, owner.UserID, ledger[0].UserId)
+	invoiceable, err := model.GetInvoiceableOrders(owner.UserID)
+	require.NoError(t, err)
+	for _, o := range invoiceable {
+		assert.NotEqual(t, ledger[0].Reference, o.TradeNo)
+	}
+}
+
+func TestWorkspaceWalletSettlementAndRefundStayWithOriginalSource(t *testing.T) {
+	owner, w, _, _ := workspaceFixture(t)
+	require.NoError(t, model.DB.Model(w).Updates(map[string]any{"wallet_quota": 90, "billing_preference": "wallet_first"}).Error)
+	raw, err := model.CreateWorkspaceKey(w.Id, owner.UserID, "Workspace", "default")
+	require.NoError(t, err)
+	token, err := model.ValidateUserToken(strings.TrimPrefix(raw, "sk-"))
+	require.NoError(t, err)
+	charge := model.WorkspaceCharge{WorkspaceId: w.Id, UserId: owner.UserID, TokenId: token.Id, RequestId: "long-task"}
+	for _, target := range []int64{10, 25, 25} {
+		_, err = model.AdjustWorkspaceCharge(charge, target, model.WorkspaceReserve)
+		require.NoError(t, err)
+	}
+	require.NoError(t, (model.WorkspaceMutation{WorkspaceId: w.Id, Action: "billing", Name: "subscription_only"}).Apply(owner.UserID))
+	_, err = model.AdjustWorkspaceCharge(charge, 91, model.WorkspaceReserve)
+	require.ErrorIs(t, err, model.ErrWorkspaceLimit)
+	view, err := model.GetWorkspace(w.Id, owner.UserID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 65, view.AvailableQuota())
+	assert.EqualValues(t, 25, view.WalletReserved)
+	// The actual cost can exceed the last estimate. A later correction and
+	// final task failure must refund the amount we collected exactly once.
+	for _, step := range []struct {
+		action     string
+		cost, paid int64
+		entries    int
+	}{
+		{model.WorkspaceSettle, 101, 90, 1},
+		{model.WorkspaceSettle, 101, 90, 1},
+		{model.WorkspaceSettle, 30, 30, 2},
+		{model.WorkspaceRefund, 0, 0, 3},
+		{model.WorkspaceRefund, 0, 0, 3},
+	} {
+		_, err = model.AdjustWorkspaceCharge(charge, step.cost, step.action)
+		require.NoError(t, err)
+		view, err = model.GetWorkspace(w.Id, owner.UserID)
+		require.NoError(t, err)
+		assert.Equal(t, 90-step.paid, view.WalletQuota)
+		assert.Zero(t, view.WalletReserved)
+		assert.Equal(t, [3]int64{step.paid, step.paid, step.paid}, view.Me.Used)
+		assert.Zero(t, view.Subscriptions[0].AmountUsed)
+		rows, err := model.WorkspaceLedger(w.Id, owner.UserID, 0)
+		require.NoError(t, err)
+		require.Len(t, rows, step.entries)
+		assert.Equal(t, view.WalletQuota, rows[0].BalanceAfter)
+		history, err := model.WorkspaceHistory(w.Id, owner.UserID, 0)
+		require.NoError(t, err)
+		require.Len(t, history, 1)
+		assert.Equal(t, step.cost, history[0].Actual)
+		assert.Equal(t, step.paid, history[0].Quota)
+	}
+}
+
+func TestWorkspacePendingCheckoutPreservesCapacityAndDestination(t *testing.T) {
+	owner, w, member, _ := workspaceFixture(t)
+	_, code, err := model.CreateWorkspaceInvite(w.Id, owner.UserID, "")
+	require.NoError(t, err)
+	_, err = model.AcceptWorkspaceInvite(member.Id, code)
+	require.NoError(t, err)
+	require.NoError(t, (model.WorkspaceMutation{Action: "update", WorkspaceId: w.Id, Target: member.Id, Role: model.WorkspaceAdmin, Limits: &model.WorkspaceLimits{}}).Apply(owner.UserID))
+	require.NoError(t, model.DB.Model(w).Update("wallet_quota", common.MaxWalletQuota-80).Error)
+	order := model.TopUp{UserId: member.Id, WorkspaceId: w.Id, Amount: 80, Money: 1, TradeNo: "late-payment", PaymentProvider: model.PaymentProviderCreem, Status: common.TopUpStatusPending}
+	require.NoError(t, order.Insert())
+	require.ErrorIs(t, model.ValidateWorkspaceTopUp(model.DB, w.Id, owner.UserID, 1), model.ErrTopUpQuotaLimitExceeded)
+	require.NoError(t, (model.WorkspaceMutation{Action: "remove", WorkspaceId: w.Id, Target: member.Id}).Apply(owner.UserID))
+	// A manual completion and a provider callback can arrive at the same time.
+	var wg sync.WaitGroup
+	var manual, callback error
+	wg.Go(func() { manual = model.ManualCompleteTopUp(order.TradeNo, "") })
+	wg.Go(func() { callback = model.RechargeCreem(order.TradeNo, "", "", "") })
+	wg.Wait()
+	require.NoError(t, manual)
+	require.NoError(t, callback)
+	ledger, err := model.WorkspaceLedger(w.Id, owner.UserID, 0)
+	require.NoError(t, err)
+	require.Len(t, ledger, 1)
+	assert.Equal(t, member.Id, ledger[0].UserId)
+	assert.EqualValues(t, common.MaxWalletQuota, ledger[0].BalanceAfter)
+	var payer model.User
+	require.NoError(t, model.DB.First(&payer, member.Id).Error)
+	assert.Equal(t, member.Quota, payer.Quota)
 }

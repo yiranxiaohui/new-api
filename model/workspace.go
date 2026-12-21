@@ -4,7 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -28,11 +28,14 @@ var (
 )
 
 type Workspace struct {
-	Id        int    `json:"id"`
-	Name      string `json:"name" gorm:"size:80;not null"`
-	OwnerId   int    `json:"owner_id" gorm:"index"`
-	Closed    bool   `json:"-"`
-	CreatedAt int64  `json:"created_at"`
+	WalletQuota       int64  `json:"wallet_quota" gorm:"not null;default:0"`
+	WalletReserved    int64  `json:"wallet_reserved" gorm:"not null;default:0"`
+	BillingPreference string `json:"billing_preference" gorm:"size:32;not null;default:subscription_first"`
+	Id                int    `json:"id"`
+	Name              string `json:"name" gorm:"size:80;not null"`
+	OwnerId           int    `json:"owner_id" gorm:"index"`
+	Closed            bool   `json:"-"`
+	CreatedAt         int64  `json:"created_at"`
 }
 
 type WorkspaceLimits struct {
@@ -154,11 +157,11 @@ func ListWorkspaces(uid int) ([]Workspace, error) {
 
 func activeWorkspaceSubscription(tx *gorm.DB, id int, now int64) (*WorkspaceSubscription, error) {
 	var s WorkspaceSubscription
-	err := tx.Where("workspace_id = ? AND start_time <= ? AND end_time > ?", id, now, now).First(&s).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrWorkspaceSeats
+	result := tx.Where("workspace_id = ? AND start_time <= ? AND end_time > ?", id, now, now).Order("id").Limit(1).Find(&s)
+	if result.Error != nil || result.RowsAffected == 0 {
+		return nil, result.Error
 	}
-	return &s, err
+	return &s, nil
 }
 
 func checkWorkspaceSeats(tx *gorm.DB, id, extra, seats int) error {
@@ -178,10 +181,16 @@ func canInvite(tx *gorm.DB, id int, now int64) error {
 	if err := tx.Where("workspace_id = ? AND end_time > ?", id, now).Order("start_time").Find(&plans).Error; err != nil {
 		return err
 	}
+	seats := math.MaxInt
 	if len(plans) == 0 || plans[0].StartTime > now {
-		return ErrWorkspaceSeats
+		var w Workspace
+		if err := tx.First(&w, id).Error; err != nil {
+			return err
+		}
+		if w.WalletQuota <= 0 {
+			return ErrWorkspaceSeats
+		}
 	}
-	seats := plans[0].Seats
 	for _, s := range plans {
 		seats = min(seats, s.Seats)
 	}
@@ -295,6 +304,11 @@ func (op WorkspaceMutation) Apply(uid int) error {
 			return ErrWorkspaceAccess
 		}
 		switch op.Action {
+		case "billing":
+			if op.Name != common.NormalizeBillingPreference(op.Name) {
+				return common.NewMessage("Invalid parameters")
+			}
+			return tx.Model(w).Update("billing_preference", op.Name).Error
 		case "close":
 			if w.OwnerId != uid {
 				return ErrWorkspaceAccess
@@ -302,6 +316,14 @@ func (op WorkspaceMutation) Apply(uid int) error {
 			var pending int64
 			if err := tx.Model(&SubscriptionOrder{}).Where("workspace_id = ? AND status = ?", id, common.TopUpStatusPending).Count(&pending).Error; err != nil {
 				return err
+			}
+			if w.WalletQuota != 0 || w.WalletReserved != 0 {
+				return common.NewMessage("Spend the workspace balance before closing it")
+			}
+			if pending == 0 {
+				if err := tx.Model(&TopUp{}).Where("workspace_id = ? AND status = ?", id, common.TopUpStatusPending).Count(&pending).Error; err != nil {
+					return err
+				}
 			}
 			if pending > 0 {
 				return common.NewMessage("Pending payment")
@@ -377,9 +399,6 @@ func CreateWorkspaceKey(id, uid int, name, group string) (string, error) {
 		if err != nil || !m.AllowsGroup(group) {
 			return ErrWorkspaceAccess
 		}
-		if _, err = activeWorkspaceSubscription(tx, id, common.GetTimestamp()); err != nil {
-			return err
-		}
 		var n int64
 		if err := tx.Model(&Token{}).Where("user_id = ?", uid).Count(&n).Error; err != nil {
 			return err
@@ -410,11 +429,17 @@ func WorkspaceAccess(id, uid int) (*WorkspaceMember, *WorkspaceSubscription, err
 	}
 	now := common.GetTimestamp()
 	s, err := activeWorkspaceSubscription(DB, id, now)
-	if err != nil || !s.withinWindow(now) {
-		return nil, nil, ErrWorkspaceAccess
+	if err != nil {
+		return nil, nil, err
+	}
+	if s != nil && !s.withinWindow(now) {
+		s = nil
 	}
 	var w Workspace
 	if DB.Where("id = ? AND closed = ?", id, false).First(&w).Error != nil {
+		return nil, nil, ErrWorkspaceAccess
+	}
+	if s == nil && common.NormalizeBillingPreference(w.BillingPreference) == "subscription_only" {
 		return nil, nil, ErrWorkspaceAccess
 	}
 	return m, s, nil

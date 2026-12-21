@@ -868,7 +868,7 @@ func calcSubscriptionBalanceQuota(priceAmount float64) (int, error) {
 	if priceAmount <= 0 {
 		return 0, nil
 	}
-	if common.QuotaPerUnit <= 0 {
+	if common.QuotaPerUnit <= 0 || math.IsNaN(common.QuotaPerUnit) || math.IsInf(common.QuotaPerUnit, 0) || math.IsNaN(priceAmount) || math.IsInf(priceAmount, 0) {
 		return 0, common.NewMessage("Quota unit is misconfigured")
 	}
 	quota := decimal.NewFromFloat(priceAmount).
@@ -883,6 +883,17 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 }
 
 func PurchaseSubscriptionFor(userId, planId, workspaceId int, expectedPrice float64) error {
+	return purchaseSubscriptionWithFunds(userId, planId, workspaceId, expectedPrice, PaymentMethodBalance)
+}
+
+func PurchaseWithWorkspaceBalance(userId, planId, workspaceId int, expectedPrice float64) error {
+	if workspaceId <= 0 {
+		return ErrWorkspaceAccess
+	}
+	return purchaseSubscriptionWithFunds(userId, planId, workspaceId, expectedPrice, PaymentMethodWorkspace)
+}
+
+func purchaseSubscriptionWithFunds(userId, planId, workspaceId int, expectedPrice float64, source string) error {
 	if userId <= 0 || planId <= 0 {
 		return errors.New("invalid userId or planId")
 	}
@@ -925,34 +936,44 @@ func PurchaseSubscriptionFor(userId, planId, workspaceId int, expectedPrice floa
 			return err
 		}
 
-		var user User
-		if err := lockForUpdate(tx).Where("id = ?", userId).First(&user).Error; err != nil {
-			return err
-		}
-		if requiredQuota > 0 && user.Quota < requiredQuota {
-			return common.NewMessage("Insufficient balance")
-		}
-		if requiredQuota > 0 {
-			if err := tx.Model(&User{}).Where("id = ?", userId).
-				Update("quota", gorm.Expr("quota - ?", requiredQuota)).Error; err != nil {
+		now := common.GetTimestamp()
+		tradeNo := fmt.Sprintf("SUBBALUSR%dNO%s%d", userId, common.GetRandomString(6), time.Now().UnixNano())
+		if source == PaymentMethodWorkspace {
+			w, err := lockWorkspace(tx, workspaceId)
+			if err != nil {
 				return err
 			}
+			if err := CheckWorkspacePurchase(tx, workspaceId, userId, plan); err != nil {
+				return err
+			}
+			if err := w.postWallet(tx, WorkspaceWalletEntry{UserId: userId, Kind: WorkspacePurchase, Reference: tradeNo, Method: source, Delta: -int64(requiredQuota)}); err != nil {
+				return err
+			}
+		} else {
+			var user User
+			if err := lockForUpdate(tx).Where("id = ?", userId).First(&user).Error; err != nil {
+				return err
+			}
+			if requiredQuota > 0 && user.Quota < requiredQuota {
+				return common.NewMessage("Insufficient balance")
+			}
+			if requiredQuota > 0 {
+				if err := tx.Model(&User{}).Where("id = ?", userId).Update("quota", gorm.Expr("quota - ?", requiredQuota)).Error; err != nil {
+					return err
+				}
+			}
 		}
-
-		subscription, err := fulfillSubscription(tx, userId, workspaceId, plan, PaymentMethodBalance)
+		subscription, err := fulfillSubscription(tx, userId, workspaceId, plan, source)
 		if err != nil {
 			return err
 		}
-
-		now := common.GetTimestamp()
-		tradeNo := fmt.Sprintf("SUBBALUSR%dNO%s%d", userId, common.GetRandomString(6), time.Now().UnixNano())
 		order := &SubscriptionOrder{
 			WorkspaceId:     workspaceId,
 			UserId:          userId,
 			PlanId:          plan.Id,
 			Money:           plan.PriceAmount,
 			TradeNo:         tradeNo,
-			PaymentMethod:   PaymentMethodBalance,
+			PaymentMethod:   source,
 			PaymentProvider: PaymentProviderBalance,
 			Status:          common.TopUpStatusSuccess,
 			CreateTime:      now,
@@ -975,6 +996,9 @@ func PurchaseSubscriptionFor(userId, planId, workspaceId int, expectedPrice floa
 		return err
 	}
 
+	if source == PaymentMethodWorkspace {
+		return nil
+	}
 	if chargedQuota > 0 {
 		if err := cacheDecrUserQuota(userId, int64(chargedQuota)); err != nil {
 			common.SysLog(common.LogText("failed to decrease user quota cache after subscription balance purchase: %s", err.Error()))

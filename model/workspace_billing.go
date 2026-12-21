@@ -11,7 +11,8 @@ import (
 )
 
 // Everything needed to settle a long stream or an asynchronous task stays
-// bound to its original subscription and calendar periods, even after removal.
+// bound to its original funds and calendar periods, even after removal.
+// A zero SubscriptionId identifies a charge against the workspace wallet.
 type WorkspaceCharge struct {
 	Id             int    `json:"id"`
 	WorkspaceId    int    `json:"workspace_id" gorm:"index:idx_ws_history,priority:1"`
@@ -72,13 +73,17 @@ func (s WorkspaceSubscription) cycleAt(now int64) (int64, int64) {
 	}
 }
 
+func subscriptionBucket(id int, cycle int64) string {
+	return fmt.Sprintf("s/%d/%d", id, cycle)
+}
+
 func (c WorkspaceCharge) buckets() []string {
 	t := time.Unix(c.CreatedAt, 0).In(workspaceZone)
 	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, workspaceZone)
 	week := day.AddDate(0, 0, -(int(t.Weekday())+6)%7)
 	month := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, workspaceZone)
 	prefix := fmt.Sprintf("%d/%d/", c.WorkspaceId, c.UserId)
-	return []string{fmt.Sprintf("s/%d/%d", c.SubscriptionId, c.Cycle), prefix + fmt.Sprint("d/", day.Unix()), prefix + fmt.Sprint("w/", week.Unix()), prefix + fmt.Sprint("m/", month.Unix())}
+	return []string{subscriptionBucket(c.SubscriptionId, c.Cycle), prefix + fmt.Sprint("d/", day.Unix()), prefix + fmt.Sprint("w/", week.Unix()), prefix + fmt.Sprint("m/", month.Unix())}
 }
 
 func workspaceBudgets(tx *gorm.DB, keys []string) (map[string]WorkspaceBudget, error) {
@@ -120,18 +125,16 @@ func AdjustWorkspaceCharge(input WorkspaceCharge, target int64, action string) (
 			return q.Error
 		}
 		now := common.GetTimestamp()
-		var sub WorkspaceSubscription
+		var sub *WorkspaceSubscription
 		if q.RowsAffected == 0 {
 			if action != WorkspaceReserve {
 				return ErrWorkspaceAccess
 			}
-			active, err := activeWorkspaceSubscription(tx, input.WorkspaceId, now)
+			charge = WorkspaceCharge{WorkspaceId: input.WorkspaceId, UserId: input.UserId, TokenId: input.TokenId, Model: input.Model, RequestId: input.RequestId, CreatedAt: now}
+			sub, err = selectWorkspaceFunding(tx, w, &charge, target)
 			if err != nil {
 				return err
 			}
-			sub = *active
-			charge = WorkspaceCharge{WorkspaceId: input.WorkspaceId, UserId: input.UserId, TokenId: input.TokenId, Model: input.Model, RequestId: input.RequestId, SubscriptionId: sub.Id, CreatedAt: now}
-			charge.Cycle, _ = sub.cycleAt(now)
 		} else {
 			if charge.WorkspaceId != input.WorkspaceId || charge.UserId != input.UserId || charge.TokenId != input.TokenId {
 				return ErrWorkspaceAccess
@@ -148,8 +151,11 @@ func AdjustWorkspaceCharge(input WorkspaceCharge, target int64, action string) (
 			if action == WorkspaceReserve && charge.Status != WorkspaceReserve {
 				return ErrWorkspaceAccess
 			}
-			if err := tx.First(&sub, charge.SubscriptionId).Error; err != nil {
-				return err
+			if charge.SubscriptionId != 0 {
+				sub = &WorkspaceSubscription{}
+				if err := tx.Where("workspace_id = ?", w.Id).First(sub, charge.SubscriptionId).Error; err != nil {
+					return err
+				}
 			}
 		}
 		if action == WorkspaceReserve {
@@ -161,7 +167,7 @@ func AdjustWorkspaceCharge(input WorkspaceCharge, target int64, action string) (
 			if err := tx.Where("id = ? AND workspace_id = ? AND user_id = ? AND status = ?", charge.TokenId, charge.WorkspaceId, charge.UserId, common.TokenStatusEnabled).First(&token).Error; err != nil || !member.AllowsGroup(token.Group) {
 				return ErrWorkspaceAccess
 			}
-			if !sub.withinWindow(now) || sub.EndTime <= now || target < charge.Quota {
+			if target < charge.Quota || (sub != nil && (!sub.withinWindow(now) || sub.EndTime <= now)) {
 				return ErrWorkspaceLimit
 			}
 			charge.Daily, charge.Weekly, charge.Monthly = member.Daily, member.Weekly, member.Monthly
@@ -170,12 +176,24 @@ func AdjustWorkspaceCharge(input WorkspaceCharge, target int64, action string) (
 			target = 0
 		}
 		keys := charge.buckets()
+		limits := []int64{0, charge.Daily, charge.Weekly, charge.Monthly}
+		periods := []string{"subscription", "daily", "weekly", "monthly"}
+		amount := target
+		if sub != nil {
+			limits[0] = sub.AmountTotal
+		} else {
+			// The original preauthorization or debit can be reused by this request.
+			available := w.AvailableQuota() + charge.Quota
+			if action == WorkspaceReserve && (available == 0 || target > available) {
+				return ErrWorkspaceLimit
+			}
+			amount = min(target, available)
+			keys, limits, periods = keys[1:], limits[1:], periods[1:]
+		}
 		budgets, err := workspaceBudgets(tx, keys)
 		if err != nil {
 			return err
 		}
-		limits := [4]int64{sub.AmountTotal, charge.Daily, charge.Weekly, charge.Monthly}
-		amount := target
 		for i, k := range keys {
 			limit := limits[i]
 			if limit == 0 {
@@ -213,10 +231,15 @@ func AdjustWorkspaceCharge(input WorkspaceCharge, target int64, action string) (
 				}
 				if threshold > b.Notified {
 					b.Notified = threshold
-					alerts = append(alerts, WorkspaceAlert{WorkspaceId: charge.WorkspaceId, UserId: charge.UserId, Period: [4]string{"subscription", "daily", "weekly", "monthly"}[i], Percent: threshold})
+					alerts = append(alerts, WorkspaceAlert{WorkspaceId: charge.WorkspaceId, UserId: charge.UserId, Period: periods[i], Percent: threshold})
 				}
 			}
 			if err := tx.Save(&b).Error; err != nil {
+				return err
+			}
+		}
+		if sub == nil {
+			if err := w.settleWalletCharge(tx, charge, amount, action); err != nil {
 				return err
 			}
 		}
@@ -230,6 +253,7 @@ func AdjustWorkspaceCharge(input WorkspaceCharge, target int64, action string) (
 }
 
 type WorkspaceSummary struct {
+	BillingGroup string `json:"billing_group"`
 	Workspace
 	Me            WorkspaceMember         `json:"me"`
 	Members       []WorkspaceMember       `json:"members"`
@@ -244,7 +268,7 @@ func GetWorkspace(id, uid int) (*WorkspaceSummary, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &WorkspaceSummary{}
+	w := &WorkspaceSummary{BillingGroup: "default"}
 	if err := DB.Where("id = ? AND closed = ?", id, false).First(&w.Workspace).Error; err != nil {
 		return nil, ErrWorkspaceAccess
 	}
@@ -266,9 +290,12 @@ func GetWorkspace(id, uid int) (*WorkspaceSummary, error) {
 	var active string
 	if len(w.Subscriptions) > 0 && w.Subscriptions[0].StartTime <= now {
 		s := &w.Subscriptions[0]
+		if s.withinWindow(now) {
+			w.BillingGroup = s.UserGroup
+		}
 		var base int64
 		base, s.NextResetTime = s.cycleAt(now)
-		active = fmt.Sprintf("s/%d/%d", s.Id, base)
+		active = subscriptionBucket(s.Id, base)
 		keys = append(keys, active)
 	}
 	var ids []int

@@ -220,7 +220,14 @@ export function Members(props: Props) {
   }
   const roles = { owner: t('Owner'), admin: t('Admin'), member: t('Member') }
   const manager = w.me.role !== 'member'
-  const full = w.members.length >= (w.subscriptions[0]?.seats ?? 0)
+  const inviteHint = w.subscriptions.length
+    ? t('Check the workspace subscription and seat limit')
+    : t(
+        'Add funds or buy a team plan, then invite members and set spending limits.'
+      )
+  const full = w.subscriptions.length
+    ? w.members.length >= Math.min(...w.subscriptions.map((s) => s.seats))
+    : w.wallet_quota <= 0
   return (
     <div className='grid gap-4'>
       {manager && (
@@ -254,7 +261,7 @@ export function Members(props: Props) {
           </form>
           <p className='text-muted-foreground text-xs'>
             {full
-              ? t('Check the workspace subscription and seat limit')
+              ? inviteHint
               : t('Invitations are valid for 24 hours and can be used once.')}
           </p>
           {w.invites.map((inv) => (

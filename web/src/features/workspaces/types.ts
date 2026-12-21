@@ -44,6 +44,9 @@ export type Operation = {
     | 'delete_key'
     | 'close'
     | 'pay'
+    | 'billing'
+    | 'topup'
+    | 'redeem'
   price?: number
   target?: number
   name?: string
@@ -53,6 +56,14 @@ export type Operation = {
   group?: string
 }
 export type WorkspaceData = Workspace & {
+  wallet_quota: number
+  wallet_reserved: number
+  billing_preference:
+    | 'subscription_first'
+    | 'wallet_first'
+    | 'subscription_only'
+    | 'wallet_only'
+
   me: Member
   members: Member[]
   subscriptions: {
@@ -73,7 +84,18 @@ export type WorkspaceData = Workspace & {
   keys: { id: number; name: string; group: string; created_time: number }[]
   groups: string[] | null
 }
+export type WalletEntry = {
+  id: number
+  user_id: number
+  kind: 'topup' | 'purchase' | 'usage' | 'refund'
+  reference: string
+  method: string
+  delta: number
+  balance_after: number
+  created_at: number
+}
 export type Usage = {
+  subscription_id: number
   id: number
   user_id: number
   model: string

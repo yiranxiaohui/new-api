@@ -27,7 +27,7 @@ import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
-import { formatQuota, formatTimestamp } from '@/lib/format'
+import { formatLogQuota, formatTimestamp } from '@/lib/format'
 
 import { getHistory } from './api'
 import type { Manage, WorkspaceData } from './types'
@@ -170,10 +170,11 @@ export function History({ data: w }: { data: WorkspaceData }) {
             </div>
           </div>
           <div className='text-sm tabular-nums'>
-            {labels[row.status]} · {formatQuota(row.quota)}{' '}
+            {row.subscription_id ? t('Subscription') : t('Workspace balance')} ·{' '}
+            {labels[row.status]} · {formatLogQuota(row.quota)}{' '}
             {row.actual > row.quota && (
               <>
-                ({t('Actual cost')} {formatQuota(row.actual)})
+                ({t('Actual cost')} {formatLogQuota(row.actual)})
               </>
             )}
           </div>

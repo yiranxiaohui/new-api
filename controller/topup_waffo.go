@@ -128,7 +128,7 @@ func RequestWaffoAmount(c *gin.Context) {
 		return
 	}
 
-	group, err := model.GetUserGroup(id, true)
+	group, err := topUpPricingGroup(c, id)
 	if err != nil {
 		paymentError(c, common.NewMessage("Failed to get the user group"))
 		return
@@ -203,7 +203,7 @@ func RequestWaffoPay(c *gin.Context) {
 	}
 	// resolvedPayMethodType/Name 为空时，Waffo 自动选择支付方式
 
-	group, _ := model.GetUserGroup(id, true)
+	group, _ := topUpPricingGroup(c, id)
 	payMoney := getWaffoPayMoney(float64(req.Amount), group)
 	if payMoney < 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
@@ -222,6 +222,7 @@ func RequestWaffoPay(c *gin.Context) {
 
 	// 创建本地订单
 	topUp := &model.TopUp{
+		WorkspaceId:     c.GetInt(workspaceTopUpKey),
 		UserId:          id,
 		Amount:          amount,
 		Money:           payMoney,
@@ -252,6 +253,9 @@ func RequestWaffoPay(c *gin.Context) {
 		notifyUrl = setting.WaffoNotifyUrl
 	}
 	returnUrl := paymentReturnPath("/wallet?show_history=true")
+	if wid := c.GetInt(workspaceTopUpKey); wid > 0 {
+		returnUrl = workspaceReturnURL(wid)
+	}
 	if setting.WaffoReturnUrl != "" {
 		returnUrl = setting.WaffoReturnUrl
 	}

@@ -20,6 +20,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import {
+  CreditCard,
   RefreshCw,
   Users,
   Wallet,
@@ -49,7 +50,7 @@ import {
   SecureVerificationDialog,
   useSecureVerification,
 } from '@/features/auth/secure-verification'
-import { formatNumber, formatQuota, formatTimestamp } from '@/lib/format'
+import { formatNumber, formatLogQuota, formatTimestamp } from '@/lib/format'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -58,6 +59,7 @@ import { Members } from './members'
 import { WorkspacePlans } from './plans'
 import type { Manage, Operation, WorkspaceData } from './types'
 import { History, WorkspaceKeys } from './usage'
+import { WorkspaceWallet } from './wallet'
 
 const createSchema = z.object({ name: z.string().trim().min(1).max(80) })
 function CreateWorkspace() {
@@ -85,7 +87,9 @@ function CreateWorkspace() {
           className='grid gap-4'
         >
           <p className='text-muted-foreground text-sm'>
-            {t('Buy a team plan, invite members and set spending limits.')}
+            {t(
+              'Add funds or buy a team plan, then invite members and set spending limits.'
+            )}
           </p>
           <Label htmlFor='ws-name'>{t('Workspace name')}</Label>
           <Input
@@ -145,7 +149,7 @@ export function Workspaces(props: { id?: number }) {
         {!id && <CreateWorkspace />}
         {!!id && query.isPending && <LoadingState />}
         {query.isError && <ErrorState onRetry={() => void query.refetch()} />}
-        {query.isSuccess && <Space data={query.data} />}
+        {query.isSuccess && <Space key={`${uid}-${id}`} data={query.data} />}
       </SectionPageLayout.Content>
     </SectionPageLayout>
   )
@@ -211,6 +215,7 @@ function Space({ data: w }: { data: WorkspaceData }) {
   }
   const active = w.subscriptions[0]
   const canManage = w.me.role !== 'member'
+  const memberLabel = active ? t('Workspace seats') : t('Members')
   const owner = w.me.role === 'owner'
   const remaining = active
     ? Math.max(0, active.amount_total - active.amount_used)
@@ -218,7 +223,7 @@ function Space({ data: w }: { data: WorkspaceData }) {
   return (
     <div className='grid min-w-0 gap-5'>
       <Card>
-        <CardContent className='grid gap-4 pt-2 md:grid-cols-[2fr_1fr]'>
+        <CardContent className='grid gap-4 pt-2 md:grid-cols-[2fr_1fr_1fr]'>
           <div className='grid min-w-0 gap-2'>
             <p className='text-muted-foreground text-sm'>
               {t('Shared quota')} ·{' '}
@@ -229,13 +234,13 @@ function Space({ data: w }: { data: WorkspaceData }) {
                 <div className='flex flex-wrap items-baseline justify-between gap-2'>
                   <span className='text-2xl font-semibold tabular-nums'>
                     {active.amount_total
-                      ? formatQuota(remaining)
+                      ? formatLogQuota(remaining)
                       : t('Unlimited')}
                   </span>
                   <span className='text-muted-foreground text-xs'>
-                    {t('Used')} {formatQuota(active.amount_used)} /{' '}
+                    {t('Used')} {formatLogQuota(active.amount_used)} /{' '}
                     {active.amount_total
-                      ? formatQuota(active.amount_total)
+                      ? formatLogQuota(active.amount_total)
                       : t('Unlimited')}
                   </span>
                 </div>
@@ -265,22 +270,42 @@ function Space({ data: w }: { data: WorkspaceData }) {
             )}
           </div>
           <div className='grid content-center gap-1 md:border-s md:ps-6'>
+            <p className='text-muted-foreground text-sm'>
+              {t('Workspace balance')}
+            </p>
+            <span className='text-xl font-semibold tabular-nums'>
+              {formatLogQuota(w.wallet_quota - w.wallet_reserved)}
+            </span>
+            {w.wallet_reserved > 0 && (
+              <span className='text-muted-foreground text-xs'>
+                {t('Reserved')} · {formatLogQuota(w.wallet_reserved)}
+              </span>
+            )}
+          </div>
+          <div className='grid content-center gap-1 md:border-s md:ps-6'>
             <span className='text-muted-foreground text-sm'>
-              {canManage ? t('Workspace seats') : t('My usage')}
+              {canManage ? memberLabel : t('My usage')}
             </span>
             <span className='text-xl font-semibold'>
-              {canManage
-                ? `${formatNumber(w.members.length)} / ${formatNumber(
-                    active?.seats ?? 0
-                  )}`
-                : formatQuota(w.me.used[2])}
+              {canManage && !active && formatNumber(w.members.length)}
+              {canManage &&
+                active &&
+                `${formatNumber(w.members.length)} / ${formatNumber(
+                  active?.seats
+                )}`}
+              {!canManage && formatLogQuota(w.me.used[2])}
             </span>
           </div>
         </CardContent>
       </Card>
-      <Tabs defaultValue={active ? 'keys' : 'plans'} className='min-w-0 gap-4'>
+      <Tabs
+        defaultValue={
+          canManage && !active && !w.wallet_quota ? 'wallet' : 'keys'
+        }
+        className='min-w-0 gap-4'
+      >
         <div className='overflow-x-auto'>
-          <TabsList className='h-auto max-w-full flex-wrap justify-start'>
+          <TabsList className='max-w-full flex-wrap justify-start gap-y-1 group-data-horizontal/tabs:h-auto [&>[role=tab]]:min-h-8'>
             <TabsTrigger value='keys'>
               <KeyRound />
               {t('API Keys')}
@@ -289,8 +314,14 @@ function Space({ data: w }: { data: WorkspaceData }) {
               <Users />
               {canManage ? t('Members') : t('My limits')}
             </TabsTrigger>
+            {canManage && (
+              <TabsTrigger value='wallet'>
+                <Wallet />
+                {t('Wallet')}
+              </TabsTrigger>
+            )}
             <TabsTrigger value='plans'>
-              <Wallet />
+              <CreditCard />
               {t('Subscriptions')}
             </TabsTrigger>
             <TabsTrigger value='usage'>
@@ -311,6 +342,11 @@ function Space({ data: w }: { data: WorkspaceData }) {
         <TabsContent value='members'>
           <Members data={w} manage={manage} busy={busy} />
         </TabsContent>
+        {canManage && (
+          <TabsContent value='wallet'>
+            <WorkspaceWallet data={w} manage={manage} busy={busy} />
+          </TabsContent>
+        )}
         <TabsContent value='plans'>
           <WorkspacePlans data={w} />
         </TabsContent>
@@ -321,11 +357,16 @@ function Space({ data: w }: { data: WorkspaceData }) {
           <TabsContent value='settings'>
             <Button
               variant='destructive'
-              disabled={busy}
+              disabled={busy || w.wallet_quota > 0}
               onClick={() => setClosing(true)}
             >
               {t('Dissolve workspace')}
             </Button>
+            {w.wallet_quota > 0 && (
+              <p className='mt-2 text-sm'>
+                {t('Spend the workspace balance before closing it')}
+              </p>
+            )}
           </TabsContent>
         )}
       </Tabs>

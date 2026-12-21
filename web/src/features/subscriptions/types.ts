@@ -94,6 +94,7 @@ export interface PlanPayload {
 }
 
 export interface SubscriptionPayRequest {
+  source?: 'workspace_balance'
   workspace_id?: number
   plan_id: number
   payment_method?: string

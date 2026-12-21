@@ -331,7 +331,10 @@ func GetInvoiceableOrders(userId int) ([]*InvoiceableOrder, error) {
 	occupiedSub := DB.Model(&InvoiceOrder{}).Select("order_id").
 		Where("order_type = ?", InvoiceOrderTypeSubscription)
 	var subs []*SubscriptionOrder
+	// The original payer can invoice the workspace top-up. Spending those
+	// funds internally does not constitute another payment by the manager.
 	err = DB.Where("user_id = ? AND status = ? AND money > 0", userId, common.TopUpStatusSuccess).
+		Where("payment_method IS NULL OR payment_method <> ?", PaymentMethodWorkspace).
 		Where("id NOT IN (?)", occupiedSub).
 		Order("id desc").Find(&subs).Error
 	if err != nil {

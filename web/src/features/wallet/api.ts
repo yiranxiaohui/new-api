@@ -64,13 +64,40 @@ export async function getTopupInfo(): Promise<TopupInfoResponse> {
   return res.data
 }
 
+export type WorkspaceCheckout = { id: number; proof: string }
+
+function topUpPath(
+  provider: string,
+  action: 'pay' | 'amount',
+  workspaceId?: number
+) {
+  if (workspaceId !== undefined) {
+    return `/api/workspaces/${workspaceId}/topup/${provider}/${action}`
+  }
+  return provider === 'epay'
+    ? `/api/user/${action}`
+    : `/api/user/${provider}/${action}`
+}
+
+function paymentOptions(checkout?: WorkspaceCheckout) {
+  return {
+    skipBusinessError: true,
+    ...(checkout ? { headers: { 'X-Security-Proof': checkout.proof } } : {}),
+  }
+}
+
 /**
  * Redeem a topup code
  */
 export async function redeemTopupCode(
-  request: RedemptionRequest
+  request: RedemptionRequest,
+  checkout?: WorkspaceCheckout
 ): Promise<RedemptionResponse> {
-  const res = await api.post('/api/user/topup', request)
+  const res = await api.post(
+    checkout ? `/api/workspaces/${checkout.id}/redeem` : '/api/user/topup',
+    request,
+    checkout ? paymentOptions(checkout) : undefined
+  )
   return res.data
 }
 
@@ -78,11 +105,14 @@ export async function redeemTopupCode(
  * Calculate payment amount for regular payment
  */
 export async function calculateAmount(
-  request: AmountRequest
+  request: AmountRequest,
+  workspaceId?: number
 ): Promise<AmountResponse> {
-  const res = await api.post('/api/user/amount', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
+  const res = await api.post(
+    topUpPath('epay', 'amount', workspaceId),
+    request,
+    paymentOptions()
+  )
   return res.data
 }
 
@@ -90,11 +120,14 @@ export async function calculateAmount(
  * Calculate payment amount for Stripe payment
  */
 export async function calculateStripeAmount(
-  request: AmountRequest
+  request: AmountRequest,
+  workspaceId?: number
 ): Promise<AmountResponse> {
-  const res = await api.post('/api/user/stripe/amount', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
+  const res = await api.post(
+    topUpPath('stripe', 'amount', workspaceId),
+    request,
+    paymentOptions()
+  )
   return res.data
 }
 
@@ -102,11 +135,14 @@ export async function calculateStripeAmount(
  * Calculate payment amount for Waffo payment
  */
 export async function calculateWaffoAmount(
-  request: AmountRequest
+  request: AmountRequest,
+  workspaceId?: number
 ): Promise<AmountResponse> {
-  const res = await api.post('/api/user/waffo/amount', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
+  const res = await api.post(
+    topUpPath('waffo', 'amount', workspaceId),
+    request,
+    paymentOptions()
+  )
   return res.data
 }
 
@@ -114,11 +150,14 @@ export async function calculateWaffoAmount(
  * Request regular payment
  */
 export async function requestPayment(
-  request: PaymentRequest
+  request: PaymentRequest,
+  checkout?: WorkspaceCheckout
 ): Promise<PaymentResponse> {
-  const res = await api.post('/api/user/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
+  const res = await api.post(
+    topUpPath('epay', 'pay', checkout?.id),
+    request,
+    paymentOptions(checkout)
+  )
   return {
     ...res.data,
     url: res.data.url || (res as unknown as { url?: string }).url,
@@ -129,11 +168,14 @@ export async function requestPayment(
  * Request Stripe payment
  */
 export async function requestStripePayment(
-  request: PaymentRequest
+  request: PaymentRequest,
+  checkout?: WorkspaceCheckout
 ): Promise<StripePaymentResponse> {
-  const res = await api.post('/api/user/stripe/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
+  const res = await api.post(
+    topUpPath('stripe', 'pay', checkout?.id),
+    request,
+    paymentOptions(checkout)
+  )
   return res.data
 }
 
@@ -141,11 +183,14 @@ export async function requestStripePayment(
  * Request Creem payment
  */
 export async function requestCreemPayment(
-  request: CreemPaymentRequest
+  request: CreemPaymentRequest,
+  checkout?: WorkspaceCheckout
 ): Promise<CreemPaymentResponse> {
-  const res = await api.post('/api/user/creem/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
+  const res = await api.post(
+    topUpPath('creem', 'pay', checkout?.id),
+    request,
+    paymentOptions(checkout)
+  )
   return res.data
 }
 
@@ -153,11 +198,14 @@ export async function requestCreemPayment(
  * Request Waffo payment
  */
 export async function requestWaffoPayment(
-  request: WaffoPaymentRequest
+  request: WaffoPaymentRequest,
+  checkout?: WorkspaceCheckout
 ): Promise<WaffoPaymentResponse> {
-  const res = await api.post('/api/user/waffo/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
+  const res = await api.post(
+    topUpPath('waffo', 'pay', checkout?.id),
+    request,
+    paymentOptions(checkout)
+  )
   return res.data
 }
 
@@ -165,11 +213,14 @@ export async function requestWaffoPayment(
  * Calculate payment amount for Waffo Pancake payment
  */
 export async function calculateWaffoPancakeAmount(
-  request: AmountRequest
+  request: AmountRequest,
+  workspaceId?: number
 ): Promise<AmountResponse> {
-  const res = await api.post('/api/user/waffo-pancake/amount', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
+  const res = await api.post(
+    topUpPath('waffo-pancake', 'amount', workspaceId),
+    request,
+    paymentOptions()
+  )
   return res.data
 }
 
@@ -177,11 +228,14 @@ export async function calculateWaffoPancakeAmount(
  * Request Waffo Pancake payment
  */
 export async function requestWaffoPancakePayment(
-  request: WaffoPancakePaymentRequest
+  request: WaffoPancakePaymentRequest,
+  checkout?: WorkspaceCheckout
 ): Promise<WaffoPancakePaymentResponse> {
-  const res = await api.post('/api/user/waffo-pancake/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
+  const res = await api.post(
+    topUpPath('waffo-pancake', 'pay', checkout?.id),
+    request,
+    paymentOptions(checkout)
+  )
   return res.data
 }
 
@@ -307,11 +361,9 @@ export async function downloadInvoiceFile(
     responseType: 'blob',
   })
   const mime = (res.headers['content-type'] as string | undefined) || ''
-  const ext = mime.includes('png')
-    ? '.png'
-    : mime.includes('jpeg')
-      ? '.jpg'
-      : '.pdf'
+  let ext = '.pdf'
+  if (mime.includes('png')) ext = '.png'
+  else if (mime.includes('jpeg')) ext = '.jpg'
   const url = URL.createObjectURL(res.data as Blob)
   const a = document.createElement('a')
   a.href = url

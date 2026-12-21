@@ -368,7 +368,7 @@ func migrateDB() error {
 		&TwoFA{},
 		&TwoFABackupCode{},
 		&Checkin{},
-		&Workspace{}, &WorkspaceMember{}, &WorkspaceInvite{}, &WorkspaceSubscription{}, &WorkspaceCharge{}, &WorkspaceBudget{},
+		&Workspace{}, &WorkspaceWalletEntry{}, &WorkspaceMember{}, &WorkspaceInvite{}, &WorkspaceSubscription{}, &WorkspaceCharge{}, &WorkspaceBudget{},
 		&SubscriptionOrder{},
 		&UserSubscription{},
 		&SubscriptionPreConsumeRecord{},

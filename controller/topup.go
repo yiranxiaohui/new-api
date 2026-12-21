@@ -282,7 +282,7 @@ func paymentError(c *gin.Context, err error) {
 func rejectInvalidCreditedQuota(c *gin.Context, userId int, quota decimal.Decimal) bool {
 	creditedQuota, err := validateCreditedQuota(quota)
 	if err == nil {
-		err = model.ValidateTopUpQuotaCapacity(userId, creditedQuota)
+		err = validateTopUpDestination(c, userId, creditedQuota)
 	}
 	if err != nil {
 		paymentError(c, err)
@@ -294,7 +294,7 @@ func rejectInvalidCreditedQuota(c *gin.Context, userId int, quota decimal.Decima
 func rejectInvalidTopUpQuota(c *gin.Context, userId int, amount int64) bool {
 	creditedQuota, err := validateTopUpQuota(amount)
 	if err == nil {
-		err = model.ValidateTopUpQuotaCapacity(userId, creditedQuota)
+		err = validateTopUpDestination(c, userId, creditedQuota)
 	}
 	if err != nil {
 		paymentError(c, err)
@@ -319,7 +319,7 @@ func RequestEpay(c *gin.Context) {
 		return
 	}
 
-	group, err := model.GetUserGroup(id, true)
+	group, err := topUpPricingGroup(c, id)
 	if err != nil {
 		paymentError(c, common.NewMessage("Failed to get the user group"))
 		return
@@ -337,6 +337,9 @@ func RequestEpay(c *gin.Context) {
 
 	callBackAddress := service.GetCallbackAddress()
 	returnUrl, _ := url.Parse(paymentReturnPath("/usage-logs"))
+	if wid := c.GetInt(workspaceTopUpKey); wid > 0 {
+		returnUrl, _ = url.Parse(workspaceReturnURL(wid))
+	}
 	notifyUrl, _ := url.Parse(callBackAddress + "/api/user/epay/notify")
 	tradeNo := fmt.Sprintf("%s%d", common.GetRandomString(6), time.Now().Unix())
 	tradeNo = fmt.Sprintf("USR%dNO%s", id, tradeNo)
@@ -366,6 +369,7 @@ func RequestEpay(c *gin.Context) {
 		amount = dAmount.Div(dQuotaPerUnit).IntPart()
 	}
 	topUp := &model.TopUp{
+		WorkspaceId:     c.GetInt(workspaceTopUpKey),
 		UserId:          id,
 		Amount:          amount,
 		Money:           payMoney,
@@ -542,7 +546,7 @@ func RequestAmount(c *gin.Context) {
 	if rejectInvalidTopUpQuota(c, id, req.Amount) {
 		return
 	}
-	group, err := model.GetUserGroup(id, true)
+	group, err := topUpPricingGroup(c, id)
 	if err != nil {
 		paymentError(c, common.NewMessage("Failed to get the user group"))
 		return

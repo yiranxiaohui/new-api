@@ -53,7 +53,7 @@ func (*StripeAdaptor) RequestAmount(c *gin.Context, req *StripePayRequest) {
 		return
 	}
 	id := c.GetInt("id")
-	group, err := model.GetUserGroup(id, true)
+	group, err := topUpPricingGroup(c, id)
 	if err != nil {
 		paymentError(c, common.NewMessage("Failed to get the user group"))
 		return
@@ -99,7 +99,13 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 		paymentError(c, common.NewMessage("User does not exist"))
 		return
 	}
-	chargedMoney := GetChargedAmount(float64(req.Amount), *user)
+	payer := *user
+	if wid := c.GetInt(workspaceTopUpKey); wid > 0 {
+		payer.Group = "default"
+		req.SuccessURL = workspaceReturnURL(wid)
+		req.CancelURL = req.SuccessURL
+	}
+	chargedMoney := GetChargedAmount(float64(req.Amount), payer)
 	if rejectInvalidCreditedQuota(c, id,
 		decimal.NewFromFloat(chargedMoney).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
 	) {
@@ -117,6 +123,7 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 	}
 
 	topUp := &model.TopUp{
+		WorkspaceId:     c.GetInt(workspaceTopUpKey),
 		UserId:          id,
 		Amount:          req.Amount,
 		Money:           chargedMoney,

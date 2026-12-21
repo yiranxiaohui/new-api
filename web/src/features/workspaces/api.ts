@@ -26,6 +26,7 @@ import type {
   Workspace,
   Operation,
   WorkspaceData,
+  WalletEntry,
   WorkspaceResult,
   Usage,
 } from './types'
@@ -50,6 +51,14 @@ export function acceptInvite(code: string) {
 }
 export function getWorkspace(id: number) {
   return authResult<WorkspaceData>(api.get(`${base}/${id}`, authRequestOptions))
+}
+export function getWalletEntries(id: number, before: number) {
+  return authResult<WalletEntry[]>(
+    api.get(`${base}/${id}/wallet`, {
+      ...authRequestOptions,
+      params: { before },
+    })
+  )
 }
 export function getHistory(id: number, before: number) {
   return authResult<Usage[]>(

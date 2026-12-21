@@ -24,8 +24,9 @@ type BillingPreferenceRequest struct {
 }
 
 type SubscriptionBalancePayRequest struct {
-	WorkspaceId int `json:"workspace_id"`
-	PlanId      int `json:"plan_id"`
+	Source      string `json:"source"`
+	WorkspaceId int    `json:"workspace_id"`
+	PlanId      int    `json:"plan_id"`
 }
 
 // ---- User APIs ----
@@ -110,6 +111,10 @@ func SubscriptionRequestBalancePay(c *gin.Context) {
 		return
 	}
 
+	if req.Source != "" && (req.Source != model.PaymentMethodWorkspace || req.WorkspaceId <= 0) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
 	var price float64
 	if req.WorkspaceId != 0 {
 		p, err := model.GetSubscriptionPlanById(req.PlanId)
@@ -117,10 +122,18 @@ func SubscriptionRequestBalancePay(c *gin.Context) {
 			common.ApiError(c, model.ErrWorkspaceAccess)
 			return
 		}
-		if !workspacePaymentProof(c, req.WorkspaceId, p, "balance") {
+		method := model.PaymentMethodBalance
+		if req.Source == model.PaymentMethodWorkspace {
+			method = req.Source
+		}
+		if !workspacePaymentProof(c, req.WorkspaceId, p, method) {
 			return
 		}
 		price = p.PriceAmount
+	}
+	if req.Source == model.PaymentMethodWorkspace {
+		workspaceResponse(c, nil, model.PurchaseWithWorkspaceBalance(userId, req.PlanId, req.WorkspaceId, price))
+		return
 	}
 	if err := model.PurchaseSubscriptionFor(userId, req.PlanId, req.WorkspaceId, price); err != nil {
 		common.ApiError(c, err)

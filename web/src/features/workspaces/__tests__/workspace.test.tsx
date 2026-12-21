@@ -28,12 +28,16 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { SubscriptionPurchaseDialog } from '@/features/subscriptions/components/dialogs/subscription-purchase-dialog'
+import { subscriptionPlanSchema } from '@/features/subscriptions/types'
+import { WalletRecharge } from '@/features/wallet/wallet-recharge'
 import { api } from '@/lib/api'
 
 import { Workspaces } from '..'
 import { Members } from '../members'
 import type { Member, WorkspaceData, Manage } from '../types'
 import { WorkspaceKeys } from '../usage'
+import { WorkspaceWallet } from '../wallet'
 
 const member: Member = {
   username: 'alex',
@@ -54,6 +58,9 @@ const data: WorkspaceData = {
   id: 12,
   name: 'Studio',
   owner_id: 1,
+  wallet_quota: 0,
+  wallet_reserved: 0,
+  billing_preference: 'subscription_first',
   me: owner,
   members: [owner, member],
   keys: [],
@@ -187,4 +194,155 @@ it('requires an available group and a nonblank name for a new key', async () => 
   )
   await waitFor(() => expect(name).toHaveValue(''))
   expect(create).toBeDisabled()
+})
+
+it('pays for a team plan only from the selected wallet after verification', async () => {
+  const u = userEvent.setup()
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  const authorize = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValue('checkout-proof')
+  const plan = subscriptionPlanSchema.parse({
+    id: 17,
+    title: 'Studio',
+    price_amount: 1,
+    duration_unit: 'month',
+    duration_value: 1,
+    quota_reset_period: 'never',
+    enabled: true,
+    sort_order: 1,
+    workspace_seats: 3,
+    max_purchase_per_user: 0,
+    total_amount: 100,
+  })
+  const onPurchaseSuccess = vi.fn()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SubscriptionPurchaseDialog
+        open
+        onOpenChange={vi.fn()}
+        plan={{ plan }}
+        userQuota={0}
+        workspace={{
+          id: data.id,
+          name: data.name,
+          balance: 5000000,
+          authorize,
+        }}
+        onPurchaseSuccess={onPurchaseSuccess}
+      />
+    </QueryClientProvider>
+  )
+  const workspace = await screen.findByRole('button', {
+    name: 'Pay from workspace balance',
+  })
+  expect(
+    screen.getByRole('button', { name: 'Pay from personal balance' })
+  ).toBeDisabled()
+  expect(workspace).toBeEnabled()
+  await u.click(workspace)
+  expect(authorize).toHaveBeenCalledWith('workspace_balance', 17)
+  expect(post).not.toHaveBeenCalled()
+  await u.click(workspace)
+  expect(post).toHaveBeenCalledExactlyOnceWith(
+    '/api/subscription/balance/pay',
+    { plan_id: 17, workspace_id: data.id, source: 'workspace_balance' },
+    { headers: { 'X-Security-Proof': 'checkout-proof' } }
+  )
+  expect(onPurchaseSuccess).toHaveBeenCalledOnce()
+})
+
+it('does not redeem to a personal wallet when workspace verification is canceled', async () => {
+  const u = userEvent.setup()
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true, data: 500000 } })
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data: {} } })
+  const authorize = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValue('redeem-proof')
+  const onUpdate = vi.fn().mockResolvedValue(undefined)
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <WalletRecharge
+        workspace={{ id: data.id, authorize }}
+        onUpdate={onUpdate}
+        topup={{
+          topupInfo: null,
+          presetAmounts: [],
+          loading: false,
+          refetch: vi.fn(),
+        }}
+      />
+    </QueryClientProvider>
+  )
+  const field = screen.getByPlaceholderText('Enter your redemption code')
+  await u.type(field, ' abc ')
+  const redeem = screen.getByRole('button', { name: 'Redeem' })
+  await u.click(redeem)
+  await waitFor(() =>
+    expect(authorize).toHaveBeenCalledWith(
+      'redeem',
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+      0,
+      'Redeem'
+    )
+  )
+  expect(post).not.toHaveBeenCalled()
+  expect(field).toHaveValue(' abc ')
+  await u.click(redeem)
+  await waitFor(() => expect(onUpdate).toHaveBeenCalledOnce())
+  expect(post).toHaveBeenCalledExactlyOnceWith(
+    '/api/workspaces/12/redeem',
+    { key: 'abc' },
+    expect.objectContaining({ headers: { 'X-Security-Proof': 'redeem-proof' } })
+  )
+  expect(field).toHaveValue('')
+})
+
+it('loads only the selected workspace ledger and submits a change to wallet-only billing', async () => {
+  const u = userEvent.setup()
+  const manage = vi.fn<Manage>().mockResolvedValue(true)
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/workspaces/12/wallet') {
+      return {
+        data: {
+          success: true,
+          data: [
+            {
+              id: 37,
+              user_id: 2,
+              kind: 'refund',
+              delta: 42,
+              balance_after: 400,
+              reference: 'job-123',
+              created_at: 1700000000,
+            },
+          ],
+        },
+      }
+    }
+    return { data: { success: true, data: {} } }
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <WorkspaceWallet data={data} manage={manage} busy={false} />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('job-123')).toBeInTheDocument()
+  expect(screen.getByText(/Refund · alex #2/)).toBeInTheDocument()
+  expect(get).toHaveBeenCalledWith(
+    '/api/workspaces/12/wallet',
+    expect.objectContaining({ params: { before: 0 } })
+  )
+  await u.click(screen.getByText('Subscription First'))
+  await u.click(await screen.findByRole('option', { name: 'Wallet Only' }))
+  expect(manage).toHaveBeenCalledWith(
+    { action: 'billing', name: 'wallet_only' },
+    'Wallet Only'
+  )
 })

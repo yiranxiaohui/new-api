@@ -137,6 +137,8 @@
 
 工作空间页面使用 `/workspaces?space=<id>`，个人页面继续使用原有路由。空间数据的查询键必须同时包含当前账号和空间 ID。权限与额度由服务端校验。邀请凭据只从 `/join-workspace` 的 URL 片段读取，不得写入登录重定向参数、日志或持久化存储。敏感操作沿用 `workspace.manage` 一次性验证，验证上下文必须与最终请求一致。
 
+个人与工作空间共用 `WalletRecharge`。工作空间充值和兑换使用 `/api/workspaces/:id` 下的接口，取消验证时终止操作。使用空间余额购买订阅时，验证和支付请求均指定 `workspace_balance`。钱包和订阅购买页显示的可用余额为 `wallet_quota - wallet_reserved`。
+
 ### 3.8 路由
 
 - 使用 TanStack Router，路由文件位于 `src/routes/`，通过 `createFileRoute` 定义；搜索参数用 Zod schema + `validateSearch` 校验。

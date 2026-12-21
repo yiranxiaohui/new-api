@@ -17,12 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import i18next from 'i18next'
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 
 import { handleServerError } from '@/lib/handle-server-error'
 
 import {
+  type WorkspaceCheckout,
   calculateAmount,
   calculateStripeAmount,
   calculateWaffoAmount,
@@ -43,7 +44,10 @@ import type { AmountRequest, AmountResponse } from '../types'
 // Payment Hook
 // ============================================================================
 
-type AmountCalculator = (request: AmountRequest) => Promise<AmountResponse>
+type AmountCalculator = (
+  request: AmountRequest,
+  workspaceId?: number
+) => Promise<AmountResponse>
 
 export interface PaymentAmountCalculators {
   regular: AmountCalculator
@@ -62,7 +66,8 @@ const defaultPaymentAmountCalculators: PaymentAmountCalculators = {
 export async function requestPaymentAmount(
   topupAmount: number,
   paymentType: string,
-  calculators: PaymentAmountCalculators = defaultPaymentAmountCalculators
+  calculators: PaymentAmountCalculators = defaultPaymentAmountCalculators,
+  workspaceId?: number
 ): Promise<number> {
   let calculator = calculators.regular
   if (isStripePayment(paymentType)) {
@@ -73,7 +78,7 @@ export async function requestPaymentAmount(
     calculator = calculators.waffoPancake
   }
 
-  const response = await calculator({ amount: topupAmount })
+  const response = await calculator({ amount: topupAmount }, workspaceId)
   if (!isApiSuccess(response) || !response.data) {
     return 0
   }
@@ -81,35 +86,45 @@ export async function requestPaymentAmount(
   return Number.parseFloat(response.data)
 }
 
-export function usePayment() {
+export function usePayment(workspaceId?: number) {
   const [amount, setAmount] = useState<number>(0)
   const [calculating, setCalculating] = useState(false)
   const [processing, setProcessing] = useState(false)
 
-  // Calculate payment amount
+  // A late quote for a different amount or payment method must not replace
+  // the price the user is about to confirm.
+  const quoteSequence = useRef(0)
   const calculatePaymentAmount = useCallback(
     async (topupAmount: number, paymentType: string) => {
+      const sequence = ++quoteSequence.current
       try {
         setCalculating(true)
         const calculatedAmount = await requestPaymentAmount(
           topupAmount,
-          paymentType
+          paymentType,
+          undefined,
+          workspaceId
         )
+        if (sequence !== quoteSequence.current) return 0
         setAmount(calculatedAmount)
         return calculatedAmount
       } catch {
-        setAmount(0)
+        if (sequence === quoteSequence.current) setAmount(0)
         return 0
       } finally {
-        setCalculating(false)
+        if (sequence === quoteSequence.current) setCalculating(false)
       }
     },
-    []
+    [workspaceId]
   )
 
   // Process payment
   const processPayment = useCallback(
-    async (topupAmount: number, paymentType: string) => {
+    async (
+      topupAmount: number,
+      paymentType: string,
+      checkout?: WorkspaceCheckout
+    ) => {
       try {
         setProcessing(true)
 
@@ -117,14 +132,20 @@ export function usePayment() {
         const amount = Math.floor(topupAmount)
 
         const response = isStripe
-          ? await requestStripePayment({
-              amount,
-              payment_method: 'stripe',
-            })
-          : await requestPayment({
-              amount,
-              payment_method: paymentType,
-            })
+          ? await requestStripePayment(
+              {
+                amount,
+                payment_method: 'stripe',
+              },
+              checkout
+            )
+          : await requestPayment(
+              {
+                amount,
+                payment_method: paymentType,
+              },
+              checkout
+            )
 
         if (!isApiSuccess(response)) {
           handleServerError(response, i18next.t('Payment request failed'))
@@ -133,7 +154,8 @@ export function usePayment() {
 
         // Handle Stripe payment
         if (isStripe && response.data?.pay_link) {
-          window.open(response.data.pay_link as string, '_blank')
+          if (checkout) window.location.assign(response.data.pay_link as string)
+          else window.open(response.data.pay_link as string, '_blank')
           toast.success(i18next.t('Redirecting to payment page...'))
           return true
         }
@@ -142,7 +164,7 @@ export function usePayment() {
         if (!isStripe && response.data) {
           const url = (response as unknown as { url?: string }).url
           if (url) {
-            submitPaymentForm(url, response.data)
+            submitPaymentForm(url, response.data, !!checkout)
             toast.success(i18next.t('Redirecting to payment page...'))
             return true
           }

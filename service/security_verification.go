@@ -191,7 +191,7 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 	switch operation.Scope {
 	case VerificationScopeWorkspace:
 		var op model.WorkspaceMutation
-		if common.Unmarshal(operation.Context, &op) != nil || op.WorkspaceId <= 0 || !slices.Contains([]string{"invite", "key", "update", "remove", "close", "pay", "delete_key", "revoke"}, op.Action) {
+		if common.Unmarshal(operation.Context, &op) != nil || op.WorkspaceId <= 0 || !slices.Contains([]string{"invite", "key", "update", "remove", "close", "pay", "delete_key", "revoke", "billing", "topup", "redeem"}, op.Action) {
 			return VerificationBinding{}, ErrVerificationContextInvalid
 		}
 		normalized = op

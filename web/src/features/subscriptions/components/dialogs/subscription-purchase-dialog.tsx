@@ -28,7 +28,7 @@ import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Separator } from '@/components/ui/separator'
 import { useSystemConfig } from '@/hooks/use-system-config'
-import { formatQuota } from '@/lib/format'
+import { formatLogQuota, formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { DEFAULT_CURRENCY_CONFIG } from '@/stores/system-config-store'
 
@@ -49,6 +49,7 @@ interface PaymentMethod {
 
 interface Props {
   workspace?: {
+    balance: number
     id: number
     name: string
     authorize: (method: string, plan: number) => Promise<string | undefined>
@@ -233,17 +234,24 @@ export function SubscriptionPurchaseDialog(props: Props) {
     }
   }
 
-  const handlePayBalance = async () => {
+  const handlePayBalance = async (useWorkspace = false) => {
     if (!allowBalancePay) {
       toast.error(t('This plan does not allow balance redemption'))
       return
     }
     setPaying(true)
     try {
-      const proof = await props.workspace?.authorize('balance', plan.id)
+      const proof = await props.workspace?.authorize(
+        useWorkspace ? 'workspace_balance' : 'balance',
+        plan.id
+      )
       if (props.workspace && !proof) return
       const res = await paySubscriptionBalance(
-        { plan_id: plan.id, workspace_id: props.workspace?.id },
+        {
+          plan_id: plan.id,
+          workspace_id: props.workspace?.id,
+          source: useWorkspace ? 'workspace_balance' : undefined,
+        },
         proof
       )
       if (res.success) {
@@ -351,8 +359,14 @@ export function SubscriptionPurchaseDialog(props: Props) {
             <span>{formatQuota(balanceCost)}</span>
           </div>
           <div className='flex items-center justify-between gap-2 text-xs'>
-            <span className='text-muted-foreground'>{t('Available')}</span>
-            <span>{formatQuota(userQuota)}</span>
+            <span className='text-muted-foreground'>
+              {props.workspace ? t('Personal balance') : t('Available')}
+            </span>
+            <span>
+              {props.workspace
+                ? formatLogQuota(userQuota)
+                : formatQuota(userQuota)}
+            </span>
           </div>
           {!allowBalancePay ? (
             <Alert variant='destructive'>
@@ -361,20 +375,44 @@ export function SubscriptionPurchaseDialog(props: Props) {
               </AlertDescription>
             </Alert>
           ) : (
-            insufficientBalance && (
+            insufficientBalance &&
+            (!props.workspace || props.workspace.balance < balanceCost) && (
               <Alert variant='destructive'>
                 <AlertDescription>{t('Insufficient balance')}</AlertDescription>
               </Alert>
             )
           )}
+          {props.workspace && (
+            <>
+              <div className='flex items-center justify-between gap-2 text-xs'>
+                <span className='text-muted-foreground'>
+                  {t('Workspace balance')}
+                </span>
+                <span>{formatLogQuota(props.workspace.balance)}</span>
+              </div>
+              <Button
+                disabled={
+                  paying ||
+                  limitReached ||
+                  !allowBalancePay ||
+                  props.workspace.balance < balanceCost
+                }
+                onClick={() => void handlePayBalance(true)}
+              >
+                {t('Pay from workspace balance')}
+              </Button>
+            </>
+          )}
           <Button
             variant='outline'
-            onClick={handlePayBalance}
+            onClick={() => void handlePayBalance()}
             disabled={
               paying || limitReached || !allowBalancePay || insufficientBalance
             }
           >
-            {t('Pay with Balance')}
+            {props.workspace
+              ? t('Pay from personal balance')
+              : t('Pay with Balance')}
           </Button>
         </div>
 

@@ -647,7 +647,10 @@ func TokenAuth() func(c *gin.Context) {
 			}
 			// Only a workspace request inherits its plan's routing/price group.
 			scoped := *userCache
-			scoped.Group, scoped.Ratio, scoped.GroupRatios = s.UserGroup, nil, ""
+			scoped.Group, scoped.Ratio, scoped.GroupRatios = "default", nil, ""
+			if s != nil {
+				scoped.Group = s.UserGroup
+			}
 			userCache = &scoped
 			token.ModelLimitsEnabled, token.ModelLimits = m.Models != "", m.Models
 			common.SetContextKey(c, constant.ContextKeyWorkspaceId, token.WorkspaceId)
