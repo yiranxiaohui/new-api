@@ -27,6 +27,7 @@ import type {
   SidebarBadges,
 } from '@/components/layout/types'
 import { useModelPricingIssueBadge } from '@/features/system-settings/models/pricing-issues'
+import { useWorkspaceNavGroup } from '@/features/workspaces/navigation'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -41,7 +42,8 @@ const ROOT_VIEW_KEY = '__root'
  *
  * - Returns the matching nested {@link SidebarView} (with its nav
  *   groups) when the URL belongs to a registered drill-in workspace.
- * - Otherwise returns the root navigation, narrowed by:
+ * - A selected team uses its own links in the root sidebar alongside the switcher.
+ * - Otherwise returns the personal navigation, narrowed by:
  *     · admin-only group visibility (role-based);
  *     · `useSidebarConfig` (admin × user `sidebar_modules` overlay).
  *
@@ -71,6 +73,7 @@ export function useSidebarView(): ResolvedSidebarView {
       })
   }, [configFilteredRoot, userRole])
 
+  const workspaceGroup = useWorkspaceNavGroup()
   const view = resolveSidebarView(pathname)
 
   if (view) {
@@ -84,6 +87,6 @@ export function useSidebarView(): ResolvedSidebarView {
   return {
     key: ROOT_VIEW_KEY,
     view: null,
-    navGroups: rootNavGroups,
+    navGroups: workspaceGroup ? [workspaceGroup] : rootNavGroups,
   }
 }

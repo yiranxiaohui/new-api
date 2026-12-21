@@ -18,16 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
-import {
-  CreditCard,
-  RefreshCw,
-  Users,
-  Wallet,
-  KeyRound,
-  Activity,
-  Settings,
-} from 'lucide-react'
+import { Navigate, useNavigate } from '@tanstack/react-router'
+import { RefreshCw } from 'lucide-react'
 import { useState, useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -45,7 +37,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   SecureVerificationDialog,
   useSecureVerification,
@@ -54,8 +45,9 @@ import { formatNumber, formatLogQuota, formatTimestamp } from '@/lib/format'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { createWorkspace, getWorkspace, manageWorkspace } from './api'
+import { createWorkspace, manageWorkspace, workspaceQueryOptions } from './api'
 import { Members } from './members'
+import { getWorkspaceSections, type WorkspaceSection } from './navigation'
 import { WorkspacePlans } from './plans'
 import type { Manage, Operation, WorkspaceData } from './types'
 import { History, WorkspaceKeys } from './usage'
@@ -111,22 +103,52 @@ function CreateWorkspace() {
   )
 }
 
-export function Workspaces(props: { id?: number }) {
+export function Workspaces(props: { id?: number; section?: WorkspaceSection }) {
   const { t } = useTranslation()
   const uid = useAuthStore((s) => s.auth.user?.id)
   const id = props.id ?? 0
-  const query = useQuery({
-    queryKey: ['workspace', uid, id],
-    enabled: !!id,
-    queryFn: () => getWorkspace(id),
-    refetchInterval: 30000,
-    retry: false,
-  })
+  const options = workspaceQueryOptions(uid, id)
+  const query = useQuery(options)
   const client = useQueryClient()
+  const sections = query.isSuccess
+    ? getWorkspaceSections(t, query.data.me.role)
+    : []
+  const current = sections.find((section) => section.id === props.section)
+
+  // Pin the initial section so a later balance or subscription refresh cannot
+  // move someone out of the page they are using.
+  if (query.isSuccess && !current) {
+    const needsFunds =
+      !query.data.subscriptions.length && !query.data.wallet_quota
+    const wallet = sections.find((section) => section.id === 'wallet')
+    return (
+      <Navigate
+        replace
+        to='/workspaces'
+        search={{
+          space: id,
+          section: needsFunds && wallet ? 'wallet' : 'keys',
+        }}
+      />
+    )
+  }
+
   return (
     <SectionPageLayout>
       <SectionPageLayout.Title>
-        <span className='truncate'>{query.data?.name ?? t('Workspaces')}</span>
+        {current ? (
+          <span className='flex items-baseline gap-2'>
+            <span className='shrink-0'>{current.title}</span>
+            <span
+              className='text-muted-foreground truncate text-sm font-normal'
+              title={query.data?.name}
+            >
+              {query.data?.name}
+            </span>
+          </span>
+        ) : (
+          t('Workspaces')
+        )}
       </SectionPageLayout.Title>
       <SectionPageLayout.Actions>
         {!!id && (
@@ -136,7 +158,7 @@ export function Workspaces(props: { id?: number }) {
             disabled={query.isFetching}
             onClick={() =>
               void client.invalidateQueries({
-                queryKey: ['workspace', uid, id],
+                queryKey: options.queryKey,
               })
             }
           >
@@ -149,13 +171,21 @@ export function Workspaces(props: { id?: number }) {
         {!id && <CreateWorkspace />}
         {!!id && query.isPending && <LoadingState />}
         {query.isError && <ErrorState onRetry={() => void query.refetch()} />}
-        {query.isSuccess && <Space key={`${uid}-${id}`} data={query.data} />}
+        {query.isSuccess && current && (
+          <Space key={`${uid}-${id}`} data={query.data} section={current.id} />
+        )}
       </SectionPageLayout.Content>
     </SectionPageLayout>
   )
 }
 
-function Space({ data: w }: { data: WorkspaceData }) {
+function Space({
+  data: w,
+  section,
+}: {
+  data: WorkspaceData
+  section: WorkspaceSection
+}) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const verification = useSecureVerification()
@@ -298,78 +328,33 @@ function Space({ data: w }: { data: WorkspaceData }) {
           </div>
         </CardContent>
       </Card>
-      <Tabs
-        defaultValue={
-          canManage && !active && !w.wallet_quota ? 'wallet' : 'keys'
-        }
-        className='min-w-0 gap-4'
-      >
-        <div className='overflow-x-auto'>
-          <TabsList className='max-w-full flex-wrap justify-start gap-y-1 group-data-horizontal/tabs:h-auto [&>[role=tab]]:min-h-8'>
-            <TabsTrigger value='keys'>
-              <KeyRound />
-              {t('API Keys')}
-            </TabsTrigger>
-            <TabsTrigger value='members'>
-              <Users />
-              {canManage ? t('Members') : t('My limits')}
-            </TabsTrigger>
-            {canManage && (
-              <TabsTrigger value='wallet'>
-                <Wallet />
-                {t('Wallet')}
-              </TabsTrigger>
-            )}
-            <TabsTrigger value='plans'>
-              <CreditCard />
-              {t('Subscriptions')}
-            </TabsTrigger>
-            <TabsTrigger value='usage'>
-              <Activity />
-              {t('Usage logs')}
-            </TabsTrigger>
-            {owner && (
-              <TabsTrigger value='settings'>
-                <Settings />
-                {t('Settings')}
-              </TabsTrigger>
-            )}
-          </TabsList>
+      {section === 'keys' && (
+        <WorkspaceKeys data={w} manage={manage} busy={busy} />
+      )}
+      {section === 'members' && (
+        <Members data={w} manage={manage} busy={busy} />
+      )}
+      {section === 'wallet' && canManage && (
+        <WorkspaceWallet data={w} manage={manage} busy={busy} />
+      )}
+      {section === 'plans' && <WorkspacePlans data={w} />}
+      {section === 'usage' && <History data={w} />}
+      {section === 'settings' && owner && (
+        <div>
+          <Button
+            variant='destructive'
+            disabled={busy || w.wallet_quota > 0}
+            onClick={() => setClosing(true)}
+          >
+            {t('Dissolve workspace')}
+          </Button>
+          {w.wallet_quota > 0 && (
+            <p className='mt-2 text-sm'>
+              {t('Spend the workspace balance before closing it')}
+            </p>
+          )}
         </div>
-        <TabsContent value='keys'>
-          <WorkspaceKeys data={w} manage={manage} busy={busy} />
-        </TabsContent>
-        <TabsContent value='members'>
-          <Members data={w} manage={manage} busy={busy} />
-        </TabsContent>
-        {canManage && (
-          <TabsContent value='wallet'>
-            <WorkspaceWallet data={w} manage={manage} busy={busy} />
-          </TabsContent>
-        )}
-        <TabsContent value='plans'>
-          <WorkspacePlans data={w} />
-        </TabsContent>
-        <TabsContent value='usage'>
-          <History data={w} />
-        </TabsContent>
-        {owner && (
-          <TabsContent value='settings'>
-            <Button
-              variant='destructive'
-              disabled={busy || w.wallet_quota > 0}
-              onClick={() => setClosing(true)}
-            >
-              {t('Dissolve workspace')}
-            </Button>
-            {w.wallet_quota > 0 && (
-              <p className='mt-2 text-sm'>
-                {t('Spend the workspace balance before closing it')}
-              </p>
-            )}
-          </TabsContent>
-        )}
-      </Tabs>
+      )}
       <ConfirmDialog
         open={closing}
         onOpenChange={setClosing}

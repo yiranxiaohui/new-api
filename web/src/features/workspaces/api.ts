@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { queryOptions, useQuery } from '@tanstack/react-query'
 
 import { api } from '@/lib/api'
 import { authResult, authRequestOptions } from '@/lib/secure-verification'
@@ -49,8 +49,15 @@ export function acceptInvite(code: string) {
     api.post(`${base}/accept`, { code }, authRequestOptions)
   )
 }
-export function getWorkspace(id: number) {
-  return authResult<WorkspaceData>(api.get(`${base}/${id}`, authRequestOptions))
+export function workspaceQueryOptions(uid: number | undefined, id: number) {
+  return queryOptions({
+    queryKey: ['workspace', uid, id],
+    enabled: !!uid && !!id,
+    queryFn: () =>
+      authResult<WorkspaceData>(api.get(`${base}/${id}`, authRequestOptions)),
+    refetchInterval: 30000,
+    retry: false,
+  })
 }
 export function getWalletEntries(id: number, before: number) {
   return authResult<WalletEntry[]>(

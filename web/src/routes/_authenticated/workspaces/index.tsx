@@ -20,12 +20,18 @@ import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 
 import { Workspaces } from '@/features/workspaces'
+import { WORKSPACE_SECTIONS } from '@/features/workspaces/navigation'
 
 export const Route = createFileRoute('/_authenticated/workspaces/')({
-  validateSearch: z.object({ space: z.number().int().positive().optional() }),
+  validateSearch: z.object({
+    space: z.number().int().positive().optional(),
+    section: z.enum(WORKSPACE_SECTIONS).optional().catch(undefined),
+  }),
   component: Page,
 })
 function Page() {
   const search = Route.useSearch()
-  return <Workspaces key={search.space} id={search.space} />
+  return (
+    <Workspaces key={search.space} id={search.space} section={search.section} />
+  )
 }

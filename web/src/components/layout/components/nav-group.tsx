@@ -125,11 +125,12 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
-        isActive={checkIsActive(href, item)}
+        isActive={item.isActive ?? checkIsActive(href, item)}
         tooltip={item.title}
         render={
           <Link
             to={item.url}
+            search={item.search}
             preload={isMobile ? false : undefined}
             onClick={() => setOpenMobile(false)}
           />

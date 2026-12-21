@@ -70,7 +70,12 @@ export function CommandMenu() {
                         key={`${navItem.title}-${navItem.url}`}
                         value={navItem.title}
                         onSelect={() => {
-                          runCommand(() => navigate({ to: navItem.url }))
+                          runCommand(() =>
+                            navigate({
+                              to: navItem.url,
+                              search: navItem.search,
+                            })
+                          )
                         }}
                       >
                         <div className='flex size-4 items-center justify-center'>

@@ -16,7 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { LinkProps } from '@tanstack/react-router'
+import type {
+  LinkOptions,
+  LinkProps,
+  RegisteredRouter,
+} from '@tanstack/react-router'
 import type { TFunction } from 'i18next'
 
 /**
@@ -41,6 +45,8 @@ type BaseNavItem = {
  */
 export type NavLink = BaseNavItem & {
   url: LinkProps['to'] | (string & {})
+  search?: LinkOptions<RegisteredRouter, string, string>['search']
+  isActive?: boolean
   items?: never
   type?: never
 }
