@@ -64,6 +64,7 @@ async function chineseTranslator() {
           'Top-up': '充值',
           Yes: '是',
           'Recharged {{amount}}': '充值 {{amount}}',
+          'Downstream Request ID': '下游请求 ID',
         },
       },
     },
@@ -111,6 +112,7 @@ describe('usage log CSV export', () => {
       '3s',
       '203.0.113.9',
       'req-1',
+      '',
       '',
     ])
   })

@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -53,6 +54,7 @@ func TestDoRequestReturnsUpstreamRedirectWithoutFollowing(t *testing.T) {
 				sourceRequests.Add(1)
 				body, err := io.ReadAll(r.Body)
 				sourceResultCh <- sourceResult{body: body, err: err}
+				w.Header().Set(common.Claude2APIRequestIdHeader, "claude2api-request-1")
 				w.Header().Set("Location", target.URL+"/redirect-target")
 				w.WriteHeader(statusCode)
 				_, _ = io.WriteString(w, responseBody)
@@ -78,6 +80,7 @@ func TestDoRequestReturnsUpstreamRedirectWithoutFollowing(t *testing.T) {
 			assert.Equal(t, statusCode, resp.StatusCode)
 			assert.Equal(t, target.URL+"/redirect-target", resp.Header.Get("Location"))
 			assert.Equal(t, responseBody, string(body))
+			assert.Equal(t, "claude2api-request-1", ctx.GetString(common.DownstreamRequestIdKey))
 			assert.Equal(t, []byte("request body"), gotSource.body)
 			assert.EqualValues(t, 1, sourceRequests.Load())
 			assert.Zero(t, targetRequests.Load())

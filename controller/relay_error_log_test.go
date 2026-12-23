@@ -59,6 +59,7 @@ func TestProcessChannelErrorUsesSnapshotWithoutLeakingChannelMetadata(t *testing
 	ctx.Set("channel_name", "mutable-context-channel")
 	ctx.Set("channel_type", 9)
 	ctx.Set("use_channel", []string{"101"})
+	ctx.Set(common.DownstreamRequestIdKey, "claude2api-request-1")
 	common.SetContextKey(ctx, constant.ContextKeyRequestStartTime, time.Now().Add(-time.Second))
 
 	channelSnapshot := types.ChannelError{
@@ -74,6 +75,7 @@ func TestProcessChannelErrorUsesSnapshotWithoutLeakingChannelMetadata(t *testing
 	var stored model.Log
 	require.NoError(t, database.First(&stored).Error)
 	assert.Equal(t, channelSnapshot.ChannelId, stored.ChannelId)
+	assert.Equal(t, "claude2api-request-1", stored.DownstreamRequestId)
 	storedOther, err := common.StrToMap(stored.Other)
 	require.NoError(t, err)
 	assert.Equal(t, float64(http.StatusBadGateway), storedOther["status_code"])
