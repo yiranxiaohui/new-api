@@ -727,6 +727,13 @@ export function DetailsDialog(props: DetailsDialogProps) {
               mono
             />
           )}
+          {props.log.downstream_request_id && (
+            <DetailRow
+              label={t('Downstream Request ID')}
+              value={props.log.downstream_request_id}
+              mono
+            />
+          )}
 
           {props.isAdmin && props.log.channel > 0 && (
             <DetailRow

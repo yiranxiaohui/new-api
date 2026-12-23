@@ -199,6 +199,9 @@ export function buildApiParams(config: {
     ...(searchParams.upstreamRequestId
       ? { upstream_request_id: String(searchParams.upstreamRequestId) }
       : {}),
+    ...(searchParams.downstreamRequestId
+      ? { downstream_request_id: String(searchParams.downstreamRequestId) }
+      : {}),
     ...buildTimeRangeParams(searchParams, false),
   }
 

@@ -591,6 +591,9 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	if upID := resp.Header.Get(common2.RequestIdKey); upID != "" {
 		c.Set(common2.UpstreamRequestIdKey, upID)
 	}
+	if downstreamID := strings.TrimSpace(resp.Header.Get(common2.Claude2APIRequestIdHeader)); downstreamID != "" && len(downstreamID) <= 128 {
+		c.Set(common2.DownstreamRequestIdKey, downstreamID)
+	}
 
 	// The transport closes req.Body once it has written it. Closing it here
 	// would abort a body still being written after an early response and
