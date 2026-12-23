@@ -208,7 +208,6 @@ var CohereSafetySetting string
 const (
 	RequestIdKey              = "X-Oneapi-Request-Id"
 	UpstreamRequestIdKey      = "X-Upstream-Request-Id"
-	DownstreamRequestIdKey    = "X-Downstream-Request-Id"
 	NewAPIRequestIdHeader     = "X-NewAPI-Request-Id"
 	Claude2APIRequestIdHeader = "X-Claude2API-Request-Id"
 )

@@ -591,8 +591,8 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	if upID := resp.Header.Get(common2.RequestIdKey); upID != "" {
 		c.Set(common2.UpstreamRequestIdKey, upID)
 	}
-	if downstreamID := strings.TrimSpace(resp.Header.Get(common2.Claude2APIRequestIdHeader)); downstreamID != "" && len(downstreamID) <= 128 {
-		c.Set(common2.DownstreamRequestIdKey, downstreamID)
+	if claude2apiID := strings.TrimSpace(resp.Header.Get(common2.Claude2APIRequestIdHeader)); claude2apiID != "" && len(claude2apiID) <= 128 {
+		c.Set(common2.UpstreamRequestIdKey, claude2apiID)
 	}
 
 	// The transport closes req.Body once it has written it. Closing it here

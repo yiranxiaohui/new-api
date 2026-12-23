@@ -80,7 +80,7 @@ func TestDoRequestReturnsUpstreamRedirectWithoutFollowing(t *testing.T) {
 			assert.Equal(t, statusCode, resp.StatusCode)
 			assert.Equal(t, target.URL+"/redirect-target", resp.Header.Get("Location"))
 			assert.Equal(t, responseBody, string(body))
-			assert.Equal(t, "claude2api-request-1", ctx.GetString(common.DownstreamRequestIdKey))
+			assert.Equal(t, "claude2api-request-1", ctx.GetString(common.UpstreamRequestIdKey))
 			assert.Equal(t, []byte("request body"), gotSource.body)
 			assert.EqualValues(t, 1, sourceRequests.Load())
 			assert.Zero(t, targetRequests.Load())
