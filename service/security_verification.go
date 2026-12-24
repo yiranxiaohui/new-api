@@ -23,6 +23,7 @@ const (
 	VerificationMethodOAuth              = "oauth"
 	VerificationMethodSession            = "session"
 	VerificationScopeWorkspace           = "workspace.manage"
+	VerificationScopeQuotaTransfer       = "quota.transfer"
 	VerificationScopeChannelKeyRead      = "channel.key.read"
 	VerificationScopePasskeyRegister     = "passkey.register"
 	VerificationScopePasskeyDelete       = "passkey.delete"
@@ -195,6 +196,12 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 			return VerificationBinding{}, ErrVerificationContextInvalid
 		}
 		normalized = op
+	case VerificationScopeQuotaTransfer:
+		var context model.QuotaTransferRequest
+		if len(fields) != 4 || common.Unmarshal(operation.Context, &context) != nil || !context.Valid() {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		normalized = context
 	case VerificationScopeWithdrawalCreate:
 		var context model.WithdrawalRequest
 		if len(fields) != 6 || common.Unmarshal(operation.Context, &context) != nil || !unipay.Identifier.MatchString(context.ID) || context.AmountCents <= 0 || context.AmountCents > unipay.MaxAmountCents || context.Quota <= 0 || context.Quota > common.MaxWalletQuota || !unipay.ValidText(context.PayeeAccount, 100) || !unipay.ValidText(context.PayeeName, 100) || (context.PayeeBank != "" && !unipay.ValidText(context.PayeeBank, 100)) {
@@ -386,7 +393,7 @@ func securityVerificationPolicy(scope string, state model.UserVerificationState)
 		if !state.HasTwoFA {
 			return nil, model.ErrTwoFANotEnabled
 		}
-	case VerificationScopeWorkspace, VerificationScopePasskeyRegister, VerificationScopeTwoFASetup,
+	case VerificationScopeWorkspace, VerificationScopeQuotaTransfer, VerificationScopePasskeyRegister, VerificationScopeTwoFASetup,
 		VerificationScopeAccessTokenGenerate, VerificationScopeAccessTokenUpdate, VerificationScopeAccessTokenRevoke,
 		VerificationScopeAccountBind, VerificationScopeAccountUnbind,
 		VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
@@ -454,7 +461,7 @@ func GetVerificationRequirements(identity AuthIdentity, scope string) (*Verifica
 	for i := range methods {
 		if methods[i].Method == VerificationMethodPassword && !common.PasswordLoginEnabled {
 			switch scope {
-			case VerificationScopeWorkspace, VerificationScopeAccountBind, VerificationScopeAccountUnbind, VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
+			case VerificationScopeWorkspace, VerificationScopeQuotaTransfer, VerificationScopeAccountBind, VerificationScopeAccountUnbind, VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
 				VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
 				VerificationScopeAdminUserBatchDelete, VerificationScopeAdminUserManage, VerificationScopeAdminUserPasskeyReset,
 				VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear:

@@ -350,6 +350,11 @@ func (s *BillingSession) shouldTrust(c *gin.Context) bool {
 
 	switch s.funding.Source() {
 	case BillingSourceWallet:
+		// A trusted request reserves nothing, so its balance could be sent to
+		// another user before the request settles.
+		if operation_setting.IsQuotaTransferEnabled() {
+			return false
+		}
 		return float64(s.relayInfo.UserQuota) > trustQuota
 	case BillingSourceSubscription:
 		// 订阅不能启用信任旁路。原因：

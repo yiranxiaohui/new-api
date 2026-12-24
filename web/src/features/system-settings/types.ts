@@ -361,6 +361,8 @@ export type BillingSettings = {
   'checkin_setting.enabled': boolean
   'checkin_setting.min_quota': number
   'checkin_setting.max_quota': number
+  'quota_transfer_setting.enabled': boolean
+  'quota_transfer_setting.min_quota': number
 }
 
 export type OperationsSettings = {

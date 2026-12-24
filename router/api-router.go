@@ -141,6 +141,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/withdrawals/quote", controller.QuoteWithdrawal)
 				selfRoute.GET("/withdrawals", controller.GetWithdrawals)
 				selfRoute.POST("/withdrawals", middleware.UserCriticalRateLimit("withdrawal"), controller.CreateWithdrawal)
+				selfRoute.GET("/quota_transfers", controller.GetQuotaTransfers)
+				selfRoute.POST("/quota_transfers", middleware.UserCriticalRateLimit("quota-transfer"), controller.CreateQuotaTransfer)
 				selfRoute.POST("/aff_transfer", middleware.UserCriticalRateLimit("aff-transfer"), controller.TransferAffQuota)
 				selfRoute.PUT("/setting", controller.UpdateUserSetting)
 

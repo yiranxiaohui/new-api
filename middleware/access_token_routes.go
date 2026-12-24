@@ -339,6 +339,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/user/withdrawals/quote":          accessTokenScopeRule("wallet:read"),
 	"GET /api/user/withdrawals":                accessTokenScopeRule("wallet:read"),
 	"POST /api/user/withdrawals":               accessTokenSessionRule,
+	"GET /api/user/quota_transfers":            accessTokenScopeRule("wallet:read"),
+	"POST /api/user/quota_transfers":           accessTokenSessionRule,
 	"GET /api/user/withdrawals/admin/":         accessTokenScopeRule("billing:read"),
 	"GET /api/user/withdrawals/admin/config":   accessTokenSessionRule,
 	"PUT /api/user/withdrawals/admin/config":   accessTokenSessionRule,

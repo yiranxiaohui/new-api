@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import { WithdrawalCard } from '@/features/affiliate-withdrawals/withdrawal-card'
+import { QuotaTransferCard } from '@/features/quota-transfers/transfer-card'
 import { getSelf } from '@/lib/api'
 
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
@@ -126,6 +127,8 @@ export function Wallet(props: WalletProps) {
                 onPurchaseSuccess={fetchUser}
               />
             </div>
+
+            {user && <QuotaTransferCard user={user} onUpdate={fetchUser} />}
 
             <AffiliateRewardsCard
               user={user}

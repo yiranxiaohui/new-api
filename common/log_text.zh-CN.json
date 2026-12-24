@@ -692,6 +692,7 @@
   "pprof enabled": "已启用 pprof",
   "pre-consumed quota matches the actual quota, no adjustment: %s (per-request billing)": "预扣费与实际消耗一致，无需调整：%s（按次计费）",
   "quota saturation on consume log: op=%s kind=%s original=%g clamped=%d user=%d model=%s": "消费日志: 额度超出上限，已按上限记录: op=%s kind=%s original=%g clamped=%d user=%d model=%s",
+  "quota transfer failed: %s": "额度转让失败: %s",
   "rate limit check failed (key=%s): %v": "限流检查失败 (key=%s): %v",
   "rate limit check failed (mark=%s): %v": "限流检查失败 (mark=%s): %v",
   "read pricing issues of task plugin %s: %v": "读取任务插件 %s 待处理的价格失败: %v",

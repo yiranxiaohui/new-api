@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/config"
 )
 
@@ -30,8 +31,15 @@ func GetQuotaSetting() *QuotaSetting {
 	return &quotaSetting
 }
 
-// ValidateQuotaOption validates reservation settings before they are persisted.
+// ValidateQuotaOption validates reservation and transfer settings before they are persisted.
 func ValidateQuotaOption(key, value string) error {
+	if key == "quota_transfer_setting.min_quota" {
+		quota, err := strconv.Atoi(value)
+		if err != nil || quota <= 0 || quota > common.MaxWalletQuota {
+			return fmt.Errorf("%s must be a positive integer", key)
+		}
+		return nil
+	}
 	if key != "quota_setting.trust_quota_usd" && key != "quota_setting.pre_consume_multiplier" {
 		return nil
 	}

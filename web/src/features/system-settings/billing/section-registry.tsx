@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { WithdrawalSettings } from '@/features/affiliate-withdrawals/withdrawal-settings'
+import { QuotaTransferSettings } from '@/features/quota-transfers/transfer-settings'
 import { parseCurrencyDisplayType } from '@/lib/currency'
 
 import { CheckinSettingsSection } from '../general/checkin-settings-section'
@@ -209,6 +210,24 @@ const BILLING_SECTIONS = [
           minQuota: settings['checkin_setting.min_quota'],
           maxQuota: settings['checkin_setting.max_quota'],
         }}
+      />
+    ),
+  },
+  {
+    id: 'quota-transfers',
+    titleKey: 'Quota transfers',
+    build: (settings: BillingSettings) => (
+      <QuotaTransferSettings
+        defaultValues={{
+          quota_transfer_setting: {
+            enabled: settings['quota_transfer_setting.enabled'],
+            min_quota: settings['quota_transfer_setting.min_quota'],
+          },
+        }}
+        complianceConfirmed={
+          (settings['payment_setting.compliance_confirmed'] ?? false) &&
+          settings['payment_setting.compliance_terms_version'] === 'v1'
+        }
       />
     ),
   },

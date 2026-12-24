@@ -240,6 +240,7 @@ var accessTokenVerificationScopes = map[string]string{
 	VerificationScopeAccessTokenRevoke:     "",
 	VerificationScopeLogin:                 "",
 	VerificationScopeWorkspace:             "",
+	VerificationScopeQuotaTransfer:         "",
 	VerificationScopeWithdrawalCreate:      "",
 	VerificationScopeWithdrawalReview:      "",
 	VerificationScopeWithdrawalConfigure:   "",

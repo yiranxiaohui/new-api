@@ -26,6 +26,7 @@ export type VerificationMethod =
   | 'session'
 export type SecurityProofScope =
   | 'workspace.manage'
+  | 'quota.transfer'
   | 'withdrawal.create'
   | 'withdrawal.review'
   | 'withdrawal.configure'
@@ -61,6 +62,10 @@ export type VerificationOperation =
       context:
         | import('@/features/workspaces/types').Operation
         | import('@/features/admin-workspaces/types').WorkspaceUpdate
+    }
+  | {
+      scope: 'quota.transfer'
+      context: import('@/features/quota-transfers/types').QuotaTransferInput
     }
   | {
       scope: 'withdrawal.create'
@@ -117,6 +122,7 @@ export type VerificationOperation =
       scope: Exclude<
         SecurityProofScope,
         | 'workspace.manage'
+        | 'quota.transfer'
         | 'channel.key.read'
         | 'account.binding.bind'
         | 'account.binding.unbind'
