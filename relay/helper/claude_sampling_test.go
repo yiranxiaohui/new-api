@@ -5,6 +5,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNormalizeClaudeSamplingForModel(t *testing.T) {
@@ -176,26 +177,45 @@ func TestNormalizeClaudeSamplingForModel(t *testing.T) {
 		}
 	})
 
-	t.Run("temperature above 1 is clamped to 1", func(t *testing.T) {
-		req := &dto.ClaudeRequest{
-			Model:       "claude-3-5-sonnet",
-			Temperature: common.GetPointer[float64](2),
-		}
-		NormalizeClaudeSamplingForModel(req)
-		if req.Temperature == nil || *req.Temperature != 1 {
-			t.Fatalf("temperature should be clamped to 1, got %+v", req.Temperature)
+	t.Run("out-of-range temperature is left for upstream validation", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			value float64
+		}{
+			{name: "just above 1", value: 1.01},
+			{name: "1.5", value: 1.5},
+			{name: "2", value: 2},
+			{name: "below 0", value: -0.5},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := &dto.ClaudeRequest{
+					Model:       "claude-3-5-sonnet",
+					Temperature: common.GetPointer[float64](tc.value),
+					TopP:        common.GetPointer[float64](0.8),
+				}
+				NormalizeClaudeSamplingForModel(req)
+				require.NotNil(t, req.Temperature)
+				require.Equal(t, tc.value, *req.Temperature)
+				require.NotNil(t, req.TopP)
+				require.Equal(t, 0.8, *req.TopP)
+			})
 		}
 	})
 
-	t.Run("temperature below 0 is clamped to 0", func(t *testing.T) {
+	t.Run("strict model keeps out-of-range temperature for upstream validation", func(t *testing.T) {
 		req := &dto.ClaudeRequest{
-			Model:       "claude-3-5-sonnet",
-			Temperature: common.GetPointer[float64](-0.5),
+			Model:       "claude-opus-5-5",
+			Temperature: common.GetPointer[float64](1.5),
+			TopP:        common.GetPointer[float64](0.9),
+			TopK:        common.GetPointer[int](40),
 		}
 		NormalizeClaudeSamplingForModel(req)
-		if req.Temperature == nil || *req.Temperature != 0 {
-			t.Fatalf("temperature should be clamped to 0, got %+v", req.Temperature)
-		}
+		require.NotNil(t, req.Temperature)
+		require.Equal(t, 1.5, *req.Temperature)
+		require.NotNil(t, req.TopP)
+		require.Equal(t, 0.9, *req.TopP)
+		require.NotNil(t, req.TopK)
+		require.Equal(t, 40, *req.TopK)
 	})
 
 	t.Run("in-range temperature is preserved", func(t *testing.T) {

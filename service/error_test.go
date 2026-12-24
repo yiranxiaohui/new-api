@@ -149,6 +149,20 @@ func TestRelayErrorHandlerKeepsInvalidJSONBodyInDebugLog(t *testing.T) {
 	require.Contains(t, logBuffer.String(), body)
 }
 
+func TestRelayErrorHandlerPreservesAnthropicErrorTypeForClaude(t *testing.T) {
+	body := `{"type":"error","error":{"type":"invalid_request_error","message":"temperature: range: 0..1"}}`
+	resp := &http.Response{
+		StatusCode: http.StatusBadRequest,
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+
+	newAPIError := RelayErrorHandler(context.Background(), resp, false)
+	require.NotNil(t, newAPIError)
+	claudeError := newAPIError.ToClaudeError()
+	require.Equal(t, "invalid_request_error", claudeError.Type)
+	require.Equal(t, "temperature: range: 0..1", claudeError.Message)
+}
+
 func withDebugEnabled(t *testing.T, enabled bool) {
 	t.Helper()
 

@@ -24,8 +24,15 @@ func claudeModelRejectsSampling(model string) bool {
 // 对已移除采样参数的模型剥掉 temperature/top_p/top_k,
 // 并把 enabled(budget_tokens) thinking 转为 adaptive,避免 Anthropic 400。
 // 对其他模型仅做 temperature/top_p 互斥处理。
+// 越界 temperature(<0 或 >1)保持原样透传,由上游按官方规则返回 400。
 func NormalizeClaudeSamplingForModel(req *dto.ClaudeRequest) {
 	if req == nil {
+		return
+	}
+	// Claude 的 temperature 允许范围是 0..1(OpenAI 是 0..2),
+	// 不替调用方钳制或删除越界值:原样转发,让上游返回官方
+	// "temperature: range: 0..1"(或该模型不支持采样参数时的官方错误)。
+	if req.Temperature != nil && (*req.Temperature < 0 || *req.Temperature > 1) {
 		return
 	}
 	if claudeModelRejectsSampling(req.Model) {
@@ -41,18 +48,6 @@ func NormalizeClaudeSamplingForModel(req *dto.ClaudeRequest) {
 			req.Thinking = &dto.Thinking{Type: "adaptive", Display: display}
 		}
 		return
-	}
-	// Claude 的 temperature 允许范围是 0..1(OpenAI 是 0..2),
-	// 客户端误传 >1 会被上游以 "temperature: range: 0..1" 返回 400,
-	// 这里钳到 [0,1] 避免透传后被拒。
-	if req.Temperature != nil {
-		if *req.Temperature > 1 {
-			clamped := 1.0
-			req.Temperature = &clamped
-		} else if *req.Temperature < 0 {
-			clamped := 0.0
-			req.Temperature = &clamped
-		}
 	}
 	// Claude 不允许 temperature 与 top_p 同时指定,否则返回
 	// "`temperature` and `top_p` cannot both be specified for this model"。
