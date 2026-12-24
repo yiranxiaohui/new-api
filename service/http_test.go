@@ -12,18 +12,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestIOCopyBytesGracefullyFiltersUpstreamVersionHeader(t *testing.T) {
+func TestIOCopyBytesGracefullyFiltersInternalUpstreamHeaders(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	context, _ := gin.CreateTestContext(recorder)
 	response := &http.Response{
 		StatusCode: http.StatusOK,
 		Header: http.Header{
-			"Content-Length":         {"999"},
-			"Content-Type":           {"application/json"},
-			"X-New-Api-Version":      {"v1.3.37"},
-			"X-Upstream-Test-Header": {"kept"},
-			common.RequestIdKey:      {"upstream-request-id"},
+			"Content-Length":                 {"999"},
+			"Content-Type":                   {"application/json"},
+			"X-New-Api-Version":              {"v1.3.37"},
+			common.Claude2APIRequestIdHeader: {"claude2api-request-id"},
+			"X-Upstream-Test-Header":         {"kept"},
+			common.RequestIdKey:              {"upstream-request-id"},
 		},
 		Body: io.NopCloser(http.NoBody),
 	}
@@ -36,5 +37,6 @@ func TestIOCopyBytesGracefullyFiltersUpstreamVersionHeader(t *testing.T) {
 	assert.Equal(t, "kept", recorder.Header().Get("X-Upstream-Test-Header"))
 	assert.Equal(t, "11", recorder.Header().Get("Content-Length"))
 	assert.Empty(t, recorder.Header().Get("X-New-Api-Version"))
+	assert.Empty(t, recorder.Header().Get(common.Claude2APIRequestIdHeader))
 	assert.Equal(t, "upstream-request-id", context.GetString(common.UpstreamRequestIdKey))
 }
