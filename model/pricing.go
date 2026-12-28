@@ -223,7 +223,15 @@ func updatePricing() {
 	}
 	// 预加载模型元数据与供应商一次，避免循环查询
 	var allMeta []Model
-	_ = DB.Find(&allMeta).Error
+	if err := DB.Find(&allMeta).Error; err == nil {
+		// Channel cache invalidation must not drop model overrides between
+		// refreshes. Publish only after a successful metadata read.
+		if slices.ContainsFunc(allMeta, func(m Model) bool { return m.CapabilityOverrides != nil }) {
+			capabilityMetadata.Store(&allMeta)
+		} else {
+			capabilityMetadata.Store(nil)
+		}
+	}
 	names := make([]string, 0, len(enableAbilities))
 	for _, ability := range enableAbilities {
 		names = append(names, ability.Model)

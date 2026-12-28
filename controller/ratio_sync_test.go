@@ -1,9 +1,13 @@
 package controller
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
@@ -11,8 +15,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"net/http"
-	"net/http/httptest"
 )
 
 func TestPricingSyncExpressionPriority(t *testing.T) {
@@ -65,6 +67,7 @@ func TestRatioConfigExportsEffectiveExpressions(t *testing.T) {
 	require.True(t, response.Success)
 	assert.Equal(t, billing_setting.BillingModeTieredExpr, valueMap(response.Data["billing_mode"])["sync-export"])
 	assert.Equal(t, `tier("base", p * 2)`, valueMap(response.Data["billing_expr"])["sync-export"])
+	assert.Contains(t, valueMap(response.Data["model_capabilities"]), "sync-export")
 }
 
 func TestPricingSyncCompleteSourcesAndArrayFormats(t *testing.T) {
@@ -148,4 +151,149 @@ func TestPricingSyncCompleteSourcesAndArrayFormats(t *testing.T) {
 	assert.NotContains(t, response.Data.Prices, "sync-unpriced")
 	assert.NotContains(t, response.Data.Prices, "sync-invalid-expression")
 	assert.NotContains(t, response.Data.Differences, "sync-already")
+}
+
+func TestModelCapabilitySync(t *testing.T) {
+	previous := capabilityCatalog.Load()
+	t.Cleanup(func() { capabilityCatalog.Store(previous) })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/catalog":
+			_, _ = w.Write([]byte(`{
+				"aaa":{"models":{"gpt-example":{"limit":{"context":100}},"alias":{"limit":{"context":500}}}},
+				"openai":{"models":{"gpt-example":{"limit":{"context":100000,"output":8000},
+					"modalities":{"input":["text","image"]},"reasoning":true,
+					"reasoning_options":[{"type":"toggle"},{"type":"effort","values":["low","high"]}]}}},
+				"vendor":{"models":{
+					"alias":{"canonical_model_id":"vendor/original","limit":{"context":600},"reasoning":true,"reasoning_options":[{"type":"budget_tokens","min":1}]},
+					"plain":{"modalities":{"input":["text"],"output":["image"]},"reasoning":false}
+				}}
+			}`))
+		case "/empty":
+			_, _ = w.Write([]byte(`{}`))
+		case "/truncated":
+			_, _ = w.Write([]byte(`{"bad":`))
+		default:
+			w.WriteHeader(http.StatusBadGateway)
+		}
+	}))
+	defer server.Close()
+	require.NoError(t, refreshModelCapabilities(server.Client(), server.URL+"/catalog"))
+	want := model.ModelCapabilities{ContextLength: new(100000), MaxOutputTokens: new(8000), SupportsImage: new(true), SupportsReasoning: new(true), ReasoningEfforts: []string{"low", "high"}}
+	catalog := automaticModelCapabilities()
+	assert.Equal(t, want, catalog["gpt-example"])
+	assert.Equal(t, model.ModelCapabilities{ContextLength: new(600), SupportsReasoning: new(true), ReasoningEfforts: []string{}}, catalog["alias"])
+	assert.Equal(t, model.ModelCapabilities{SupportsImage: new(false), SupportsReasoning: new(false), ReasoningEfforts: []string{}}, catalog["plain"])
+	for _, path := range []string{"/empty", "/truncated", "/failure"} {
+		require.Error(t, refreshModelCapabilities(server.Client(), server.URL+path))
+		assert.Equal(t, want, automaticModelCapabilities()["gpt-example"])
+	}
+}
+
+func TestModelCapabilityDatabaseMatrix(t *testing.T) {
+	previous, expose, export := capabilityCatalog.Load(), ratio_setting.IsExposeRatioEnabled(), common.DataExportEnabled
+	t.Cleanup(func() {
+		capabilityCatalog.Store(previous)
+		ratio_setting.SetExposeRatioEnabled(expose)
+		common.DataExportEnabled = export
+	})
+	common.DataExportEnabled = false
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, db.AutoMigrate(&model.SystemTask{}))
+			t.Cleanup(func() {
+				require.NoError(t, db.Where("model_name IN ?", []string{"cap-example", "cap-"}).Delete(&model.Model{}).Error)
+				model.RefreshPricing()
+				model.InvalidatePricingCache()
+			})
+			ratio_setting.SetExposeRatioEnabled(true)
+			require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"cap-example":1,"cap-other":2}`))
+			require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"unknown":0.02}`))
+			auto := model.ModelCapabilities{ContextLength: new(8000), MaxOutputTokens: new(1000), SupportsImage: new(true), SupportsReasoning: new(true), ReasoningEfforts: []string{"low", "high"}}
+			capabilityCatalog.Store(&map[string]model.ModelCapabilities{"cap-example": auto, "unlisted": auto})
+			channel := model.Channel{Name: "fixture", Type: 1, Key: "fixture", Group: "default", Status: common.ChannelStatusEnabled, Models: "cap-example"}
+			require.NoError(t, channel.Insert())
+			rule := model.Model{ModelName: "cap-", Status: 1, NameRule: model.NameRulePrefix, CapabilityOverrides: &model.ModelCapabilities{SupportsReasoning: new(false)}}
+			require.NoError(t, rule.Insert())
+			body := gin.H{"model_name": "cap-example", "status": 1, "capability_overrides": gin.H{"context_length": 4000, "supports_image": false, "reasoning_efforts": []string{"high"}}}
+			var saved struct {
+				Success bool
+				Data    model.Model
+			}
+			modelManagementRequest(t, CreateModelMeta, http.MethodPost, "/api/models/", body, &saved)
+			require.True(t, saved.Success)
+			body["id"] = saved.Data.Id
+			delete(body, "capability_overrides")
+			body["description"] = "legacy client"
+			modelManagementRequest(t, UpdateModelMeta, http.MethodPut, "/api/models/", body, &saved)
+			require.True(t, saved.Success)
+			var stored model.Model
+			require.NoError(t, db.First(&stored, saved.Data.Id).Error)
+			require.NotNil(t, stored.CapabilityOverrides)
+			assert.Nil(t, stored.CapabilityOverrides.MaxOutputTokens)
+			var admin struct {
+				Data struct{ Items []model.Model }
+			}
+			modelManagementRequest(t, SearchModelsMeta, http.MethodGet, "/api/models/search?keyword=cap-example", nil, &admin)
+			require.Len(t, admin.Data.Items, 1)
+			assert.Equal(t, &auto, admin.Data.Items[0].AutomaticCapabilities)
+			assert.Equal(t, stored.CapabilityOverrides, admin.Data.Items[0].CapabilityOverrides)
+			// Channel and option refreshes invalidate pricing independently of metadata.
+			model.InvalidatePricingCache()
+			// A later automatic refresh must only affect inherited fields.
+			auto.MaxOutputTokens = new(2000)
+			capabilityCatalog.Store(&map[string]model.ModelCapabilities{"cap-example": auto, "unlisted": auto})
+			var ratio struct {
+				Data struct {
+					Models map[string]map[string]any `json:"model_capabilities"`
+				}
+			}
+			modelManagementRequest(t, GetRatioConfig, http.MethodGet, "/api/ratio_config", nil, &ratio)
+			require.Contains(t, ratio.Data.Models, "cap-example")
+			assert.NotContains(t, ratio.Data.Models, "unlisted")
+			assert.Equal(t, map[string]any{"context_length": nil, "max_output_tokens": nil, "supports_image": nil, "supports_reasoning": nil, "reasoning_efforts": nil}, ratio.Data.Models["unknown"])
+			assert.Equal(t, false, ratio.Data.Models["cap-other"]["supports_reasoning"])
+			assert.Equal(t, []any{}, ratio.Data.Models["cap-other"]["reasoning_efforts"])
+			want := map[string]any{"context_length": float64(4000), "max_output_tokens": float64(2000), "supports_image": false, "supports_reasoning": true, "reasoning_efforts": []any{"high"}}
+			assert.Equal(t, want, ratio.Data.Models["cap-example"])
+			var pricing struct{ Data []map[string]any }
+			modelManagementRequest(t, GetPricing, http.MethodGet, "/api/pricing", nil, &pricing)
+			require.Len(t, pricing.Data, 1)
+			assert.Equal(t, "cap-example", pricing.Data[0]["model_name"])
+			assert.Subset(t, pricing.Data[0], want)
+			assert.NotContains(t, pricing.Data[0], "capability_overrides")
+
+			for _, invalid := range []gin.H{
+				{"context_length": -1},
+				{"max_output_tokens": 0},
+				{"supports_reasoning": false, "reasoning_efforts": []string{"high"}},
+				{"reasoning_efforts": []string{"bad value"}},
+				{"reasoning_efforts": []string{"low", "low"}},
+			} {
+				body["capability_overrides"] = invalid
+				modelManagementRequest(t, UpdateModelMeta, http.MethodPut, "/api/models/", body, &saved)
+				assert.False(t, saved.Success)
+			}
+			body["capability_overrides"] = gin.H{"reasoning_efforts": []string{}}
+			modelManagementRequest(t, UpdateModelMeta, http.MethodPut, "/api/models/", body, &saved)
+			require.True(t, saved.Success)
+			modelManagementRequest(t, GetRatioConfig, http.MethodGet, "/api/ratio_config", nil, &ratio)
+			assert.Equal(t, true, ratio.Data.Models["cap-example"]["supports_reasoning"])
+			assert.Equal(t, []any{}, ratio.Data.Models["cap-example"]["reasoning_efforts"])
+			body["capability_overrides"] = gin.H{}
+			modelManagementRequest(t, UpdateModelMeta, http.MethodPut, "/api/models/", body, &saved)
+			require.True(t, saved.Success)
+			modelManagementRequest(t, GetRatioConfig, http.MethodGet, "/api/ratio_config", nil, &ratio)
+			assert.Equal(t, true, ratio.Data.Models["cap-example"]["supports_image"])
+			assert.Equal(t, []any{"low", "high"}, ratio.Data.Models["cap-example"]["reasoning_efforts"])
+			ratio_setting.SetExposeRatioEnabled(false)
+			denied := modelManagementRequest(t, GetRatioConfig, http.MethodGet, "/api/ratio_config", nil, nil)
+			assert.Equal(t, http.StatusForbidden, denied.Code)
+			assert.NotContains(t, denied.Body.String(), "cap-example")
+		})
+	}
 }

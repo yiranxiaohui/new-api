@@ -1,9 +1,12 @@
 package controller
 
 import (
+	"maps"
 	"net/http"
+	"slices"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
@@ -16,9 +19,17 @@ func GetRatioConfig(c *gin.Context) {
 		return
 	}
 
+	data := billing_setting.GetPricingSyncData(map[string]any(ratio_setting.GetExposedData()))
+	names := make(map[string]struct{})
+	for _, entries := range data {
+		for name := range valueMap(entries) {
+			names[name] = struct{}{}
+		}
+	}
+	data["model_capabilities"] = model.ResolveModelCapabilities(slices.Collect(maps.Keys(names)), automaticModelCapabilities())
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
-		"data":    billing_setting.GetPricingSyncData(map[string]any(ratio_setting.GetExposedData())),
+		"data":    data,
 	})
 }

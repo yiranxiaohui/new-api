@@ -20,6 +20,8 @@ For commercial licensing, please contact support@quantumnous.com
 // Pricing Types
 // ----------------------------------------------------------------------------
 
+import type { ModelCapabilities } from '@/features/models/types'
+
 export type PricingVendor = {
   id: number
   name: string
@@ -55,7 +57,7 @@ export type BillingPluginVariant = {
   billing_usage_examples?: BillingUsageExample[]
 }
 
-export type PricingModel = {
+export type PricingModel = Partial<ModelCapabilities> & {
   billing_plugin_variants?: BillingPluginVariant[]
   // Requests outside the plugin variants still pay the model-level price.
   ordinary_pricing?: boolean
@@ -95,8 +97,6 @@ export type PricingModel = {
    * Optional model metadata fields reserved for backend-provided catalog data.
    * Keep them data-driven; do not synthesize display values on the client.
    */
-  context_length?: number
-  max_output_tokens?: number
   knowledge_cutoff?: string
   release_date?: string
   parameter_count?: string

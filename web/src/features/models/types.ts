@@ -35,7 +35,17 @@ export interface BoundChannel {
  */
 export type ModelSquareState = 'visible' | 'unavailable' | 'hidden' | 'partial'
 
+export type ModelCapabilities = {
+  context_length: number | null
+  max_output_tokens: number | null
+  supports_image: boolean | null
+  supports_reasoning: boolean | null
+  reasoning_efforts: string[] | null
+}
+
 export interface Model {
+  automatic_capabilities?: ModelCapabilities
+  capability_overrides?: Partial<ModelCapabilities>
   square_state?: ModelSquareState
   has_metadata?: boolean
   configured_channel_count?: number

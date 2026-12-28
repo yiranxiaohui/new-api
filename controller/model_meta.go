@@ -114,6 +114,10 @@ func CreateModelMeta(c *gin.Context) {
 		common.ApiErrorT(c, "Model name cannot be empty")
 		return
 	}
+	if !m.CapabilityOverrides.Valid() {
+		common.ApiErrorT(c, "Invalid model capability overrides")
+		return
+	}
 	if err := model.ValidateMetadataValues(model.MetadataValues{Endpoints: m.Endpoints, Status: m.Status, NameRule: m.NameRule}); err != nil {
 		common.ApiError(c, err)
 		return
@@ -164,6 +168,10 @@ func UpdateModelMeta(c *gin.Context) {
 	} else {
 		if strings.TrimSpace(m.ModelName) == "" {
 			common.ApiErrorT(c, "Model name cannot be empty")
+			return
+		}
+		if !m.CapabilityOverrides.Valid() {
+			common.ApiErrorT(c, "Invalid model capability overrides")
 			return
 		}
 		if err := model.ValidateMetadataValues(model.MetadataValues{Endpoints: m.Endpoints, Status: m.Status, NameRule: m.NameRule}); err != nil {
@@ -246,6 +254,7 @@ func BatchDeleteModelMeta(c *gin.Context) {
 // enrichModels keeps configured endpoints intact and derives connections from
 // enabled routes, including hidden or unpriced models absent from the catalog.
 func enrichModels(models []*model.Model) error {
+	catalog := automaticModelCapabilities()
 	if len(models) == 0 {
 		return nil
 	}
@@ -258,6 +267,12 @@ func enrichModels(models []*model.Model) error {
 			continue
 		}
 		metadata.HasMetadata = metadata.Id > 0
+		metadata.AutomaticCapabilities = nil
+		if metadata.NameRule == model.NameRuleExact {
+			if automatic, ok := catalog[metadata.ModelName]; ok {
+				metadata.AutomaticCapabilities = &automatic
+			}
+		}
 		channelIDs := make(map[int]struct{})
 		for name, ids := range configured {
 			if metadata.MatchesName(name) {

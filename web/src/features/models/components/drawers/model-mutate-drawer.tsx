@@ -81,6 +81,7 @@ import {
   type ModelFormValues,
 } from '../../lib/model-form'
 import type { Model } from '../../types'
+import { ModelCapabilityFields } from '../model-capability-fields'
 import { ModelConnections } from '../model-connections'
 
 export function ModelMutateDrawer(props: {
@@ -478,6 +479,8 @@ export function ModelMutateDrawer(props: {
                         )}
                       />
                     </SideDrawerSection>
+
+                    <ModelCapabilityFields model={savedModel} />
 
                     {/* Endpoints Configuration */}
                     <SideDrawerSection>

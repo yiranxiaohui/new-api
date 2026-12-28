@@ -643,6 +643,25 @@ function renderModelDetails(target: PricingModel) {
   )
 }
 
+it('shows token limits, image support and selectable reasoning levels in model details', () => {
+  renderModelDetails({
+    ...model,
+    context_length: 1000000,
+    max_output_tokens: 32000,
+    supports_image: false,
+    supports_reasoning: true,
+    reasoning_efforts: ['low', 'high'],
+  })
+  expect(screen.getByText('1M')).toBeVisible()
+  expect(screen.getByText('32K')).toBeVisible()
+  expect(screen.getByText('Image input')).toBeVisible()
+  expect(screen.getByText('No')).toBeVisible()
+  expect(screen.getByText('Reasoning')).toBeVisible()
+  expect(screen.getByText('Yes')).toBeVisible()
+  expect(screen.getByText('low')).toBeVisible()
+  expect(screen.getByText('high')).toBeVisible()
+})
+
 it('shows the chat token price beside a plugin that cannot use it when ordinary requests still pay it', async () => {
   renderModelDetails({
     ...model,

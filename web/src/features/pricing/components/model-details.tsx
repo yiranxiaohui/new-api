@@ -565,6 +565,32 @@ function ModelBackendProviderSection(props: { model: PricingModel }) {
     )
   }
 
+  if (model.supports_image != null) {
+    cells.push(
+      <CatalogInfoCell key='image-input' label={t('Image input')}>
+        <CatalogTextValue>
+          {model.supports_image ? t('Yes') : t('No')}
+        </CatalogTextValue>
+      </CatalogInfoCell>
+    )
+  }
+  if (model.supports_reasoning != null) {
+    cells.push(
+      <CatalogInfoCell key='reasoning' label={t('Reasoning')}>
+        <CatalogTextValue>
+          {model.supports_reasoning ? t('Yes') : t('No')}
+        </CatalogTextValue>
+      </CatalogInfoCell>
+    )
+  }
+  if (model.reasoning_efforts?.length) {
+    cells.push(
+      <CatalogInfoCell key='reasoning-efforts' label={t('Reasoning levels')}>
+        <CatalogPillList items={model.reasoning_efforts} />
+      </CatalogInfoCell>
+    )
+  }
+
   if (model.parameter_count) {
     cells.push(
       <CatalogInfoCell key='parameters' label={t('Parameters')}>

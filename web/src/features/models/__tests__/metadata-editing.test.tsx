@@ -664,3 +664,125 @@ describe('metadata editing', () => {
     client.clear()
   })
 })
+
+describe('model capabilities', () => {
+  function editCapabilities() {
+    const current = {
+      ...model,
+      automatic_capabilities: {
+        context_length: 1000000,
+        max_output_tokens: 8000,
+        supports_image: true,
+        supports_reasoning: true,
+        reasoning_efforts: ['low', 'high'],
+      },
+      capability_overrides: {
+        context_length: 4000,
+        supports_image: false,
+        reasoning_efforts: ['medium'],
+      },
+    }
+    vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+      data: {
+        success: true,
+        data: url === '/api/models/7' ? current : { items: [] },
+      },
+    }))
+    const save = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelMutateDrawer open onOpenChange={() => {}} currentRow={current} />
+      </QueryClientProvider>
+    )
+    return save
+  }
+
+  it('clears individual overrides without saving automatic values as custom values', async () => {
+    const save = editCapabilities()
+    const user = userEvent.setup()
+    const context = await screen.findByRole('spinbutton', {
+      name: 'Context window (tokens)',
+    })
+    await waitFor(() => expect(context).toHaveValue(4000))
+    await user.clear(context)
+    expect(context).toHaveAttribute(
+      'placeholder',
+      expect.stringContaining('1,000,000')
+    )
+    const image = screen.getByRole('combobox', { name: 'Image input' })
+    expect(image).toHaveDisplayValue('No')
+    await user.selectOptions(image, 'auto')
+    await user.type(
+      screen.getByRole('spinbutton', { name: 'Max output (tokens)' }),
+      '2048'
+    )
+    const custom = screen.getByRole('switch', {
+      name: 'Custom reasoning levels',
+    })
+    expect(custom).toBeChecked()
+    await user.click(custom)
+    expect(screen.getByText('low')).toBeVisible()
+    expect(screen.getByText('high')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() => expect(save).toHaveBeenCalled())
+    expect(save.mock.calls[0][1]).toMatchObject({
+      capability_overrides: {
+        context_length: null,
+        max_output_tokens: 2048,
+        supports_image: null,
+        supports_reasoning: null,
+        reasoning_efforts: null,
+      },
+    })
+  })
+
+  it('rejects invalid limits and preserves the form for correction', async () => {
+    const save = editCapabilities()
+    const user = userEvent.setup()
+    const limit = await screen.findByRole('spinbutton', {
+      name: 'Max output (tokens)',
+    })
+    await user.type(limit, '0')
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    expect(await screen.findByText('Enter a positive integer')).toBeVisible()
+    expect(limit).toHaveAttribute('aria-invalid', 'true')
+    expect(save).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole('spinbutton', { name: 'Context window (tokens)' })
+    ).toHaveValue(4000)
+  })
+
+  it('accepts custom levels and clears them when reasoning is turned off', async () => {
+    const save = editCapabilities()
+    const user = userEvent.setup()
+    const levels = await screen.findByRole('combobox', {
+      name: 'Reasoning levels',
+    })
+    await user.click(levels)
+    await user.click(await screen.findByRole('option', { name: 'xhigh' }))
+    await user.keyboard('{Escape}')
+    expect(screen.getByText('xhigh')).toBeVisible()
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Reasoning' }),
+      'no'
+    )
+    expect(
+      screen.getByRole('switch', { name: 'Custom reasoning levels' })
+    ).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByText('xhigh')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() => expect(save).toHaveBeenCalled())
+    expect(save.mock.calls[0][1]).toMatchObject({
+      capability_overrides: {
+        supports_image: false,
+        supports_reasoning: false,
+        reasoning_efforts: null,
+      },
+    })
+  })
+})

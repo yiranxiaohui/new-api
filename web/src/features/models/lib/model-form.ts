@@ -18,17 +18,46 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
-import type { Model } from '../types'
+import type { Model, ModelCapabilities } from '../types'
 import { parseModelTags as parseTagsFromUtils } from './model-utils'
 
 // ============================================================================
 // Model Form Schema
 // ============================================================================
 
-/**
- * Model form validation schema
- */
+const tokenLimit = z
+  .number()
+  .refine(
+    (value) => Number.isInteger(value) && value > 0 && value <= 2147483647,
+    'Enter a positive integer'
+  )
+  .nullable()
+
+const automaticDefaults: ModelCapabilities = {
+  context_length: null,
+  max_output_tokens: null,
+  supports_image: null,
+  supports_reasoning: null,
+  reasoning_efforts: null,
+}
+
 export const modelFormSchema = z.object({
+  capability_overrides: z.object({
+    context_length: tokenLimit,
+    max_output_tokens: tokenLimit,
+    supports_image: z.boolean().nullable(),
+    supports_reasoning: z.boolean().nullable(),
+    reasoning_efforts: z
+      .array(z.string())
+      .refine(
+        (items) =>
+          items.length <= 32 &&
+          new Set(items).size === items.length &&
+          items.every((item) => /^[a-z][a-z0-9_-]{0,31}$/.test(item)),
+        'Invalid model capability overrides'
+      )
+      .nullable(),
+  }),
   id: z.number().optional(),
   model_name: z.string().min(1, 'Model name is required'),
   description: z.string().default(''),
@@ -46,6 +75,7 @@ export const modelFormSchema = z.object({
 export type ModelFormValues = z.infer<typeof modelFormSchema>
 
 export const MODEL_FORM_DEFAULT_VALUES: ModelFormValues = {
+  capability_overrides: automaticDefaults,
   model_name: '',
   description: '',
   icon: '',
@@ -86,6 +116,10 @@ export type VendorFormValues = z.infer<typeof vendorFormSchema>
 export function transformModelToFormDefaults(model: Model): ModelFormValues {
   return {
     id: model.id,
+    capability_overrides: {
+      ...automaticDefaults,
+      ...model.capability_overrides,
+    },
     model_name: model.model_name,
     description: model.description || '',
     icon: model.icon || '',
@@ -108,6 +142,7 @@ export function transformFormDataToModelPayload(
 ): Partial<Model> {
   return {
     id: formData.id,
+    capability_overrides: formData.capability_overrides,
     model_name: formData.model_name,
     description: formData.description || '',
     icon: formData.icon || '',

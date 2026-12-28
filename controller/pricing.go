@@ -41,9 +41,22 @@ func GetPricing(c *gin.Context) {
 		usableGroup[group] = desc
 	}
 
+	type pricedModel struct {
+		model.Pricing
+		model.ModelCapabilities
+	}
+	names := make([]string, len(pricing))
+	for i := range pricing {
+		names[i] = pricing[i].ModelName
+	}
+	capabilities := model.ResolveModelCapabilities(names, automaticModelCapabilities())
+	rows := make([]pricedModel, len(pricing))
+	for i, item := range pricing {
+		rows[i] = pricedModel{item, capabilities[item.ModelName]}
+	}
 	c.JSON(200, gin.H{
 		"success":            true,
-		"data":               pricing,
+		"data":               rows,
 		"vendors":            model.GetVendors(),
 		"group_ratio":        groupRatio,
 		"usable_group":       usableGroup,
