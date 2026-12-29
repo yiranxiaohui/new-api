@@ -115,6 +115,23 @@ func textRequestViaResponses(c *gin.Context, info *relaycommon.RelayInfo, adapto
 	if !ok {
 		return nil, types.NewError(fmt.Errorf("expected OpenAI responses request, got %T", result.Value), types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 	}
+	// top_k is not a standard Responses field. Carry it across this intermediate
+	// conversion only when the final upstream is Anthropic Messages.
+	if info.GetChannelType() == constant.ChannelTypeAnthropic {
+		var topK *int
+		switch req := request.(type) {
+		case *dto.ClaudeRequest:
+			topK = req.TopK
+		case *dto.GeneralOpenAIRequest:
+			topK = req.TopK
+		}
+		if topK != nil {
+			responsesReq.TopK, err = common.Marshal(*topK)
+			if err != nil {
+				return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+			}
+		}
+	}
 	return relayResponsesRequest(c, info, adaptor, responsesReq, outboundApplied)
 }
 

@@ -446,9 +446,9 @@ func TestOpenAIChatRequestToClaudeMessages_ClaudeOpus48HighUsesAdaptiveThinking(
 	require.Equal(t, "adaptive", claudeRequest.Thinking.Type)
 	require.Equal(t, "summarized", claudeRequest.Thinking.Display)
 	require.JSONEq(t, `{"effort":"high"}`, string(claudeRequest.OutputConfig))
-	require.Nil(t, claudeRequest.Temperature)
-	require.Nil(t, claudeRequest.TopP)
-	require.Nil(t, claudeRequest.TopK)
+	assert.Equal(t, original.Temperature, claudeRequest.Temperature)
+	assert.Equal(t, original.TopP, claudeRequest.TopP)
+	assert.Equal(t, original.TopK, claudeRequest.TopK)
 }
 
 func TestOpenAIChatRequestToClaudeMessages_ClaudeOpus48ThinkingUsesAdaptiveHighEffort(t *testing.T) {
@@ -473,9 +473,9 @@ func TestOpenAIChatRequestToClaudeMessages_ClaudeOpus48ThinkingUsesAdaptiveHighE
 	require.Equal(t, "adaptive", claudeRequest.Thinking.Type)
 	require.Equal(t, "summarized", claudeRequest.Thinking.Display)
 	require.JSONEq(t, `{"effort":"high"}`, string(claudeRequest.OutputConfig))
-	require.Nil(t, claudeRequest.Temperature)
-	require.Nil(t, claudeRequest.TopP)
-	require.Nil(t, claudeRequest.TopK)
+	assert.Equal(t, original.Temperature, claudeRequest.Temperature)
+	assert.Equal(t, original.TopP, claudeRequest.TopP)
+	assert.Equal(t, original.TopK, claudeRequest.TopK)
 }
 
 func TestClaudeResponsePassesInputTransformationsThrough(t *testing.T) {

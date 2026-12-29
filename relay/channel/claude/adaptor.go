@@ -138,11 +138,8 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 	if err != nil {
 		return nil, err
 	}
-	// 上游已将 OpenAI->Claude 转换迁移到 relayconvert;在此对转换结果补做
-	// 采样参数归一化,保留本 fork 对 Claude 5 家族(Opus 4.7/4.8、Fable/Sonnet-5/Mythos)
-	// 剥除 temperature/top_p/top_k 以及 enabled->adaptive thinking 的行为。
 	if claudeRequest, ok := result.Value.(*dto.ClaudeRequest); ok {
-		helper.NormalizeClaudeSamplingForModel(claudeRequest)
+		helper.NormalizeClaudeThinkingForModel(claudeRequest)
 	}
 	return result.Value, nil
 }

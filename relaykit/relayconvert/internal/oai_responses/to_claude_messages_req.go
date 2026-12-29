@@ -41,6 +41,11 @@ func OpenAIResponsesRequestToClaudeMessages(c context.Context, info convmeta.Met
 		TopP:        req.TopP,
 		Stream:      req.Stream,
 	}
+	if RawJSONPresent(req.TopK) {
+		if err := kitutil.Unmarshal(req.TopK, &claudeRequest.TopK); err != nil {
+			return nil, reasoning.AsClientError(fmt.Errorf("top_k must be an integer: %w", err))
+		}
+	}
 	if req.MaxOutputTokens != nil && *req.MaxOutputTokens > 0 {
 		claudeRequest.MaxTokens = kitutil.GetPointer(*req.MaxOutputTokens)
 	}

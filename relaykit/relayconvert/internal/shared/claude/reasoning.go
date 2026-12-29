@@ -10,7 +10,6 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/internal/convdiag"
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
-	"github.com/QuantumNous/new-api/relaykit/types"
 )
 
 func ApplyReasoning(ctx context.Context, req *dto.ClaudeRequest, info convmeta.Meta, source reasoning.Intent, crossProtocol bool) error {
@@ -115,6 +114,8 @@ func ApplyReasoning(ctx context.Context, req *dto.ClaudeRequest, info convmeta.M
 		req.MaxTokens = &minimum
 	}
 
+	// The renderer also reports model-specific sampling limits. Preserve caller
+	// values so the upstream can validate them even when thinking is adapted.
 	rendered, err := reasoning.RenderClaude(capabilityModel, intent, req.MaxTokens, opts.Claude.ThinkingAdapterBudgetTokensPercentage)
 	if err != nil {
 		return err
@@ -160,36 +161,6 @@ func ApplyReasoning(ctx context.Context, req *dto.ClaudeRequest, info convmeta.M
 				return fmt.Errorf("failed to marshal Claude output_config: %w", err)
 			}
 			req.OutputConfig = encoded
-		}
-	}
-	if rendered.ClearSampling {
-		if req.Temperature != nil || req.TopP != nil || req.TopK != nil {
-			convdiag.Add(ctx, types.ConversionDiagnostic{
-				Code:     "claude_sampling_removed",
-				Path:     "temperature/top_p/top_k",
-				Message:  fmt.Sprintf("model %q does not accept sampling controls with the selected thinking mode", capabilityModel),
-				Severity: types.ConversionDiagnosticWarning,
-				To:       types.RelayFormatClaude,
-			})
-		}
-		req.Temperature = nil
-		req.TopP = nil
-		req.TopK = nil
-	} else if rendered.ConstrainThinkingSampling {
-		removedSampling := req.Temperature != nil || req.TopK != nil || req.TopP != nil && (*req.TopP < 0.95 || *req.TopP > 1)
-		req.Temperature = nil
-		req.TopK = nil
-		if req.TopP != nil && (*req.TopP < 0.95 || *req.TopP > 1) {
-			req.TopP = nil
-		}
-		if removedSampling {
-			convdiag.Add(ctx, types.ConversionDiagnostic{
-				Code:     "claude_sampling_constrained",
-				Path:     "temperature/top_p/top_k",
-				Message:  fmt.Sprintf("model %q accepts only top_p between 0.95 and 1 with manual thinking", capabilityModel),
-				Severity: types.ConversionDiagnosticWarning,
-				To:       types.RelayFormatClaude,
-			})
 		}
 	}
 	if info != nil && rendered.EffectiveEffort != "" {
